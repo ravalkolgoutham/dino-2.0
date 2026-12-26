@@ -1,4 +1,8 @@
-import type { DinoSkin, RunnerOutfit } from './catalog';
+import { getTimeOfDayLighting, getWeatherState, type WeatherState } from './atmosphere';
+import type { DinoSkin, RideableItem, RideableSkin, RunnerOutfit } from './catalog';
+import { getGeyserState, type BiomeHazard } from './hazards';
+import { sampleGhostFrame, type RouteSegment, type Shockwave } from './mechanics';
+import { getTerrainBlend, type TerrainId, type TerrainPalette } from './terrains';
 import {
   GAME_CONFIG,
   type Collectible,
@@ -27,11 +31,19 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawCloud(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
+function drawCloud(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  fill = 'rgba(255, 250, 236, 0.92)',
+  shade = 'rgba(247, 198, 150, 0.45)'
+): void {
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(scale, scale);
-  ctx.fillStyle = 'rgba(255, 250, 236, 0.92)';
+  ctx.globalAlpha = 0.92;
+  ctx.fillStyle = fill;
   ctx.beginPath();
   ctx.arc(0, 0, 24, 0, Math.PI * 2);
   ctx.arc(26, -12, 30, 0, Math.PI * 2);
@@ -40,32 +52,38 @@ function drawCloud(ctx: CanvasRenderingContext2D, x: number, y: number, scale: n
   ctx.arc(-20, 8, 16, 0, Math.PI * 2);
   ctx.closePath();
   ctx.fill();
-  // Soft warm peach underside
-  ctx.fillStyle = 'rgba(247, 198, 150, 0.45)';
+  ctx.globalAlpha = 0.48;
+  ctx.fillStyle = shade;
   ctx.beginPath();
   ctx.roundRect(-34, 8, 130, 14, 7);
   ctx.fill();
   ctx.restore();
 }
 
-function drawVolcano(ctx: CanvasRenderingContext2D, x: number, groundY: number, time: number): void {
+function drawVolcano(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  groundY: number,
+  time: number,
+  palette: TerrainPalette
+): void {
   ctx.save();
   ctx.translate(x, groundY);
 
   // Drifting stylized steam puffs
   for (let i = 0; i < 4; i++) {
-    const t = ((time * 0.28 + i * 0.25) % 1);
+    const t = (time * 0.28 + i * 0.25) % 1;
     const puffX = -8 + t * 88 + Math.sin(time + i * 2) * 8;
     const puffY = -286 - t * 92;
     const radius = 16 + t * 28;
-    ctx.fillStyle = `rgba(255, 242, 224, ${(1 - t) * 0.55})`;
+    ctx.fillStyle = `rgba(255, 242, 224, ${(1 - t) * 0.48})`;
     ctx.beginPath();
     ctx.arc(puffX, puffY, radius, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Volcano silhouette body
-  ctx.fillStyle = '#73617C';
+  // Volcano / snow-peak silhouette body
+  ctx.fillStyle = palette.volcanoBody;
   ctx.beginPath();
   ctx.moveTo(-210, 0);
   ctx.quadraticCurveTo(-90, -140, -46, -278);
@@ -75,7 +93,7 @@ function drawVolcano(ctx: CanvasRenderingContext2D, x: number, groundY: number, 
   ctx.fill();
 
   // Warm sunlit side highlight
-  ctx.fillStyle = '#8C748F';
+  ctx.fillStyle = palette.volcanoLight;
   ctx.beginPath();
   ctx.moveTo(-46, -278);
   ctx.lineTo(6, -278);
@@ -85,19 +103,32 @@ function drawVolcano(ctx: CanvasRenderingContext2D, x: number, groundY: number, 
   ctx.closePath();
   ctx.fill();
 
-  // Subtle lava rim & drip
-  ctx.fillStyle = '#E85D3F';
+  // Rim / snow cap or glowing lava
+  ctx.fillStyle = palette.volcanoRim;
   ctx.beginPath();
   ctx.ellipse(-1, -278, 45, 9, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(-18, -274);
-  ctx.quadraticCurveTo(-14, -242, -8, -238);
-  ctx.quadraticCurveTo(-2, -236, -4, -274);
-  ctx.closePath();
-  ctx.fill();
+  if (palette.snowAmount > 0.35) {
+    // Festive snowy mountain cap
+    ctx.beginPath();
+    ctx.moveTo(-78, -214);
+    ctx.lineTo(-46, -278);
+    ctx.lineTo(44, -278);
+    ctx.lineTo(78, -210);
+    ctx.quadraticCurveTo(42, -234, 16, -206);
+    ctx.quadraticCurveTo(-18, -234, -46, -210);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(-18, -274);
+    ctx.quadraticCurveTo(-14, -242, -8, -238);
+    ctx.quadraticCurveTo(-2, -236, -4, -274);
+    ctx.closePath();
+    ctx.fill();
+  }
 
-  ctx.fillStyle = '#FFD166';
+  ctx.fillStyle = palette.volcanoGlow;
   ctx.beginPath();
   ctx.ellipse(-1, -279, 28, 4, 0, 0, Math.PI * 2);
   ctx.fill();
@@ -343,7 +374,9 @@ function drawSceneryProp(
   ctx: CanvasRenderingContext2D,
   prop: SceneryProp,
   groundY: number,
-  time: number
+  time: number,
+  isChristmas: boolean,
+  isWinter: boolean
 ): void {
   if (prop.kind === 'car') {
     drawSceneryCar(ctx, prop, groundY);
@@ -354,10 +387,105 @@ function drawSceneryProp(
   ctx.translate(prop.x, groundY - 8);
   ctx.scale(prop.scale, prop.scale);
 
-  if (prop.kind === 'fern') {
+  if (isChristmas && (prop.kind === 'fern' || prop.kind === 'bush')) {
+    // Decorated evergreen pine tree
+    ctx.fillStyle = '#6E4226';
+    ctx.fillRect(-5, -16, 10, 16);
+
+    const tiers = prop.kind === 'fern' ? 3 : 2;
+    for (let t = 0; t < tiers; t++) {
+      const baseY = -14 - t * 20;
+      const halfW = 28 - t * 6;
+      const topY = baseY - 28;
+      ctx.fillStyle = t % 2 === 0 ? '#1B6B46' : '#248256';
+      ctx.beginPath();
+      ctx.moveTo(-halfW, baseY);
+      ctx.lineTo(0, topY);
+      ctx.lineTo(halfW, baseY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#13422D';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // White snow frosting on tier tips
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(-halfW + 3, baseY);
+      ctx.lineTo(-halfW * 0.45, baseY - 12);
+      ctx.lineTo(0, baseY - 4);
+      ctx.lineTo(halfW * 0.45, baseY - 12);
+      ctx.lineTo(halfW - 3, baseY);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Glowing ornaments
+    const colors = ['#E85D3F', '#FFD166', '#56D6E8'];
+    for (let i = 0; i < (prop.kind === 'fern' ? 4 : 2); i++) {
+      const ox = (i % 2 === 0 ? -1 : 1) * (9 + (i % 3) * 4);
+      const oy = -24 - i * 11;
+      ctx.fillStyle = colors[(prop.colorIndex + i) % colors.length];
+      ctx.beginPath();
+      ctx.arc(ox, oy, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Little golden star topper on tall pines
+    if (prop.kind === 'fern') {
+      ctx.fillStyle = '#FFD166';
+      const pulse = 1 + Math.sin(time * 5 + prop.id) * 0.12;
+      ctx.save();
+      ctx.translate(0, -82);
+      ctx.scale(pulse, pulse);
+      ctx.beginPath();
+      ctx.moveTo(0, -7);
+      ctx.lineTo(2.5, -2);
+      ctx.lineTo(7, -1);
+      ctx.lineTo(3.5, 2.5);
+      ctx.lineTo(4.5, 7);
+      ctx.lineTo(0, 4.5);
+      ctx.lineTo(-4.5, 7);
+      ctx.lineTo(-3.5, 2.5);
+      ctx.lineTo(-7, -1);
+      ctx.lineTo(-2.5, -2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (isChristmas && prop.kind === 'signpost') {
+    // Striped candy-cane North Pole sign
+    ctx.strokeStyle = '#4A2C1D';
+    ctx.lineWidth = 2;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(-5, -56, 10, 56);
+    ctx.fillStyle = '#D92B2B';
+    for (let sy = -52; sy < -4; sy += 14) {
+      ctx.fillRect(-5, sy, 10, 7);
+    }
+    ctx.strokeRect(-5, -56, 10, 56);
+    ctx.fillStyle = '#FFD166';
+    ctx.beginPath();
+    ctx.arc(0, -60, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#C92A2A';
+    ctx.beginPath();
+    ctx.moveTo(-28, -46);
+    ctx.lineTo(24, -46);
+    ctx.lineTo(36, -37);
+    ctx.lineTo(24, -28);
+    ctx.lineTo(-28, -28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (prop.kind === 'fern') {
     const sway = Math.sin(time * 2.2 + prop.id) * 0.05;
     ctx.rotate(sway);
-    const greens = ['#3C8D5E', '#54A367', '#2D734F'];
+    const greens = isWinter
+      ? ['#5E8FA8', '#7FB1C9', '#4A778F']
+      : ['#3C8D5E', '#54A367', '#2D734F'];
     ctx.fillStyle = greens[prop.colorIndex % greens.length];
     for (let i = -2; i <= 2; i++) {
       ctx.save();
@@ -370,18 +498,18 @@ function drawSceneryProp(
       ctx.restore();
     }
   } else if (prop.kind === 'bush') {
-    ctx.fillStyle = '#4B915E';
+    ctx.fillStyle = isWinter ? '#6E9CB8' : '#4B915E';
     ctx.beginPath();
     ctx.arc(-18, -12, 16, 0, Math.PI * 2);
     ctx.arc(0, -22, 22, 0, Math.PI * 2);
     ctx.arc(20, -12, 15, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#6DB46F';
+    ctx.fillStyle = isWinter ? '#F2FAFF' : '#6DB46F';
     ctx.beginPath();
     ctx.arc(-4, -27, 13, 0, Math.PI * 2);
     ctx.fill();
     // Little warm blossoms
-    if (prop.colorIndex % 2 === 0) {
+    if (!isWinter && prop.colorIndex % 2 === 0) {
       ctx.fillStyle = '#F48C2E';
       ctx.beginPath();
       ctx.arc(-14, -18, 3.5, 0, Math.PI * 2);
@@ -426,8 +554,12 @@ export function drawRunner(
     flashTimer?: number;
     shieldTimer?: number;
     multiplierTimer?: number;
+    magnetTimer?: number;
+    rocketTimer?: number;
     time?: number;
     stumble?: boolean;
+    crash?: boolean;
+    alpha?: number;
   }
 ): void {
   const time = options?.time ?? 0;
@@ -435,10 +567,15 @@ export function drawRunner(
   const flashTimer = options?.flashTimer ?? 0;
   const shieldTimer = options?.shieldTimer ?? 0;
   const multiplierTimer = options?.multiplierTimer ?? 0;
+  const magnetTimer = options?.magnetTimer ?? 0;
+  const rocketTimer = options?.rocketTimer ?? 0;
+  const isCrash = options?.crash ?? false;
+  const baseAlpha = options?.alpha ?? 1;
 
   // Ground contact shadow stays anchored on the trail and shrinks while jumping
   const shadowScale = Math.max(0.38, 1 - yOffset / 260);
   ctx.save();
+  ctx.globalAlpha = baseAlpha;
   ctx.fillStyle = 'rgba(43, 27, 20, 0.28)';
   ctx.beginPath();
   ctx.ellipse(x, groundY + 4, (isDucking ? 34 : 26) * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
@@ -447,7 +584,7 @@ export function drawRunner(
 
   // Blink softly during stumble invulnerability
   const blinkAlpha =
-    invulnTimer > 0 && Math.floor(invulnTimer * 14) % 2 === 0 ? 0.55 : 1;
+    (invulnTimer > 0 && Math.floor(invulnTimer * 14) % 2 === 0 ? 0.55 : 1) * baseAlpha;
 
   ctx.save();
   ctx.translate(x, groundY - yOffset);
@@ -468,12 +605,48 @@ export function drawRunner(
     ctx.restore();
   }
 
-  ctx.scale(squashX, squashY);
+  // Amber Magnet pulsing field ring
+  if (magnetTimer > 0) {
+    ctx.save();
+    const wave = (time * 2.2) % 1;
+    const r = 34 + wave * 42;
+    ctx.strokeStyle = `rgba(72, 187, 120, ${(1 - wave) * 0.72})`;
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(0, isDucking ? -22 : -44, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
-  // Expressive bounce & lean
-  const legSwing = isGrounded ? Math.sin(runCycle) : 0.65;
-  const oppSwing = isGrounded ? Math.sin(runCycle + Math.PI) : -0.5;
-  const bob = isGrounded && !isDucking ? Math.abs(Math.sin(runCycle)) * 6 : 0;
+  // Rocket Dash fiery nose aura
+  if (rocketTimer > 0) {
+    ctx.save();
+    const grad = ctx.createRadialGradient(14, isDucking ? -22 : -42, 6, 0, isDucking ? -22 : -42, 64);
+    grad.addColorStop(0, 'rgba(255, 225, 125, 0.65)');
+    grad.addColorStop(0.55, 'rgba(255, 123, 41, 0.32)');
+    grad.addColorStop(1, 'rgba(255, 123, 41, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, isDucking ? -22 : -42, 64, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.scale(squashX, squashY);
+  if (isCrash) {
+    ctx.rotate(-0.22 + Math.sin(time * 9) * 0.05);
+  } else if (options?.stumble) {
+    ctx.rotate(-0.08 + Math.sin(time * 20) * 0.04);
+  }
+
+  // Expressive bounce & lean (smooth sine crest instead of sharp abs cusp)
+  const legSwing = isCrash ? -0.32 : isGrounded ? Math.sin(runCycle) : 0.62;
+  const oppSwing = isCrash ? 0.38 : isGrounded ? Math.sin(runCycle + Math.PI) : -0.48;
+  const bob =
+    isGrounded && !isDucking && !isCrash
+      ? (0.5 - 0.5 * Math.cos(runCycle * 2)) * 5.5
+      : 0;
 
   ctx.strokeStyle = INK;
   ctx.lineWidth = 3;
@@ -734,6 +907,172 @@ export function drawRunner(
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    } else if (outfit.accessory === 'ninja') {
+      ctx.fillStyle = outfit.accent;
+      drawRoundedRect(ctx, -15, -12, 30, 7, 3);
+      ctx.fill();
+      ctx.stroke();
+      // Lower face mask
+      ctx.fillStyle = outfit.tunic;
+      ctx.beginPath();
+      ctx.arc(2, 4, 14, 0.05, Math.PI - 0.05);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (outfit.accessory === 'diver') {
+      ctx.fillStyle = outfit.accent;
+      drawRoundedRect(ctx, -15, -7, 30, 5, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      // Big brass-rimmed diving mask lens
+      ctx.fillStyle = '#9CE7F2';
+      ctx.beginPath();
+      ctx.ellipse(6, -1, 8.5, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#E09F3E';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+    } else if (outfit.accessory === 'dinohat') {
+      // Cute green mini dino hood over head
+      ctx.fillStyle = '#2E936C';
+      ctx.beginPath();
+      ctx.arc(-1, -4, 17, Math.PI * 0.85, Math.PI * 2.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#F4C95D';
+      ctx.beginPath();
+      ctx.moveTo(-10, -17);
+      ctx.lineTo(-4, -27);
+      ctx.lineTo(2, -17);
+      ctx.lineTo(8, -25);
+      ctx.lineTo(11, -15);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (outfit.accessory === 'wizardhat') {
+      ctx.fillStyle = '#3D3B8E';
+      ctx.beginPath();
+      ctx.ellipse(0, -11, 22, 6, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-14, -12);
+      ctx.lineTo(-2, -38);
+      ctx.lineTo(14, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Golden star emblem
+      ctx.fillStyle = '#FFD166';
+      ctx.beginPath();
+      ctx.arc(0, -21, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (outfit.accessory === 'santahat') {
+      // Red velvet Santa hat with fluffy white trim and pom-pom
+      ctx.fillStyle = '#D92B2B';
+      ctx.beginPath();
+      ctx.moveTo(-15, -10);
+      ctx.quadraticCurveTo(-8, -32, 6, -30);
+      ctx.quadraticCurveTo(18, -28, 12, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRect(ctx, -17, -14, 34, 9, 4.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-18, -24, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (outfit.accessory === 'cowboyhat') {
+      // Wide-brimmed Canyon Cowboy sheriff hat with gold band & star
+      ctx.fillStyle = '#7A421E';
+      ctx.beginPath();
+      ctx.ellipse(0, -11, 26, 6.5, -0.06, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-13, -12);
+      ctx.quadraticCurveTo(-12, -28, -4, -27);
+      ctx.quadraticCurveTo(2, -22, 8, -27);
+      ctx.quadraticCurveTo(14, -26, 13, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = outfit.accent;
+      ctx.fillRect(-12, -16, 24, 4.5);
+    } else if (outfit.accessory === 'chefhat') {
+      // Puffy tall cartoon chef toque
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRect(ctx, -13, -16, 26, 8, 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-10, -24, 9, 0, Math.PI * 2);
+      ctx.arc(0, -28, 10.5, 0, Math.PI * 2);
+      ctx.arc(10, -24, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (outfit.accessory === 'spacehelmet') {
+      // Glossy astronaut bubble visor helmet with goofy antenna
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-4, -18);
+      ctx.lineTo(-10, -32);
+      ctx.stroke();
+      ctx.fillStyle = outfit.accent;
+      ctx.beginPath();
+      ctx.arc(-10, -33, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(156, 231, 242, 0.34)';
+      ctx.beginPath();
+      ctx.arc(0, -1, 20.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, -1, 21.5, 0, Math.PI * 2);
+      ctx.stroke();
+      // Glossy reflection arc
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, -1, 15.5, Math.PI * 1.15, Math.PI * 1.48);
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+    } else if (outfit.accessory === 'piratehat') {
+      // Bold tricorn pirate hat with gold trim
+      ctx.fillStyle = '#241F2B';
+      ctx.beginPath();
+      ctx.moveTo(-22, -10);
+      ctx.quadraticCurveTo(-8, -32, 2, -26);
+      ctx.quadraticCurveTo(14, -30, 22, -10);
+      ctx.quadraticCurveTo(0, -6, -22, -10);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#FFD166';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-16, -12);
+      ctx.quadraticCurveTo(2, -22, 16, -12);
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.fillStyle = '#FFF8EB';
+      ctx.beginPath();
+      ctx.arc(2, -18, 4.2, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Cheek blush & bright expressive eye
@@ -742,25 +1081,64 @@ export function drawRunner(
     ctx.ellipse(5, 5, 4, 2.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = INK;
-    ctx.beginPath();
-    ctx.ellipse(7, 0, 2.6, 3.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(8, -1.2, 1.1, 0, Math.PI * 2);
-    ctx.fill();
+    if (isCrash) {
+      // Cartoon dizzy X eye
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(4, -3);
+      ctx.lineTo(10, 3);
+      ctx.moveTo(10, -3);
+      ctx.lineTo(4, 3);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(7, 0, 2.6, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(8, -1.2, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // Cheerful determined grin (or gasp on stumble)
+    // Cheerful determined grin (or gasp on stumble/crash)
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    if (options?.stumble) {
+    if (options?.stumble || isCrash) {
       ctx.arc(10, 7, 3, 0, Math.PI * 2);
     } else {
       ctx.arc(8, 6, 4, 0.1, Math.PI * 0.72);
     }
     ctx.stroke();
+
+    // Orbiting cartoon dizzy stars on crash!
+    if (isCrash) {
+      for (let s = 0; s < 3; s++) {
+        const ang = time * 4.5 + (s * Math.PI * 2) / 3;
+        const sx = Math.cos(ang) * 20;
+        const sy = -24 + Math.sin(ang) * 6;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.fillStyle = '#FFD166';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, -5);
+        ctx.lineTo(1.8, -1.5);
+        ctx.lineTo(5, 0);
+        ctx.lineTo(1.8, 1.5);
+        ctx.lineTo(0, 5);
+        ctx.lineTo(-1.8, 1.5);
+        ctx.lineTo(-5, 0);
+        ctx.lineTo(-1.8, -1.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
 
     ctx.restore();
   }
@@ -805,6 +1183,11 @@ export function drawRunner(
   }
 }
 
+export interface DinoAnimOptions {
+  state: 'chase' | 'roar' | 'stumble' | 'bite';
+  time: number;
+}
+
 export function drawDino(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -812,8 +1195,12 @@ export function drawDino(
   strideCycle: number,
   jawOpen: number,
   skin: DinoSkin,
-  scale = 1
+  scale = 1,
+  anim?: DinoAnimOptions
 ): void {
+  const animState = anim?.state ?? 'chase';
+  const time = anim?.time ?? 0;
+
   ctx.save();
   ctx.translate(x, groundY);
   ctx.scale(scale, scale);
@@ -824,12 +1211,23 @@ export function drawDino(
   ctx.ellipse(-6, 4, 66, 10, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  const bounce = Math.abs(Math.sin(strideCycle)) * 10;
+  const bounce =
+    animState === 'stumble'
+      ? Math.abs(Math.sin(time * 16)) * 5
+      : Math.abs(Math.sin(strideCycle)) * 10;
   const legA = Math.sin(strideCycle);
   const legB = Math.sin(strideCycle + Math.PI);
   const tailWag = Math.sin(strideCycle * 0.9) * 8;
 
   ctx.translate(0, -bounce);
+  if (animState === 'stumble') {
+    ctx.rotate(-0.12 + Math.sin(time * 22) * 0.03);
+  } else if (animState === 'bite') {
+    ctx.rotate(0.08);
+    ctx.translate(10, 0);
+  } else if (animState === 'roar') {
+    ctx.rotate(-0.05);
+  }
   ctx.strokeStyle = INK;
   ctx.lineWidth = 3.2;
   ctx.lineJoin = 'round';
@@ -945,6 +1343,49 @@ export function drawDino(
       ctx.closePath();
       ctx.fill();
     }
+  } else if (skin.pattern === 'candystripes') {
+    ctx.strokeStyle = '#D92B2B';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(-24, -76);
+    ctx.lineTo(-10, -56);
+    ctx.moveTo(-6, -82);
+    ctx.lineTo(8, -62);
+    ctx.stroke();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-15, -80);
+    ctx.lineTo(-1, -60);
+    ctx.stroke();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.2;
+  } else if (skin.pattern === 'flames') {
+    for (let i = 0; i < 3; i++) {
+      const fx = -24 + i * 16;
+      const fy = -64 - i * 4;
+      ctx.fillStyle = i % 2 === 0 ? '#FF9E3D' : skin.patternColor;
+      ctx.beginPath();
+      ctx.moveTo(fx - 7, fy + 8);
+      ctx.quadraticCurveTo(fx - 2, fy - 12, fx + 3, fy - 16);
+      ctx.quadraticCurveTo(fx + 9, fy - 6, fx + 7, fy + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (skin.pattern === 'polka') {
+    const polkaColors = ['#FF6B9D', '#FFD166', '#56E0F5', '#FFFFFF'];
+    const dots = [
+      [-22, -70, 5.5],
+      [-8, -78, 6],
+      [4, -66, 5],
+      [-10, -56, 4.5],
+    ];
+    dots.forEach(([dx, dy, dr], idx) => {
+      ctx.fillStyle = polkaColors[idx % polkaColors.length];
+      ctx.beginPath();
+      ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
 
   // Warm contrasting belly
@@ -984,13 +1425,21 @@ export function drawDino(
 
   // Neck + Big friendly-fierce Head
   ctx.save();
-  ctx.translate(28, -98);
-  ctx.rotate(0.06 - jawOpen * 0.08);
+  ctx.translate(28 + (animState === 'bite' ? 8 : 0), -98 - (animState === 'roar' ? 5 : 0));
+  const headTilt =
+    animState === 'roar'
+      ? -0.26
+      : animState === 'stumble'
+        ? -0.18
+        : animState === 'bite'
+          ? 0.14
+          : 0.06 - jawOpen * 0.08;
+  ctx.rotate(headTilt);
 
   // Lower jaw (swings open on roar/chomp)
   ctx.save();
   ctx.translate(4, 10);
-  ctx.rotate(jawOpen * 0.55);
+  ctx.rotate(jawOpen * (animState === 'bite' ? 0.68 : 0.55));
   ctx.fillStyle = skin.bodyDark;
   drawRoundedRect(ctx, -12, 0, 56, 17, 8);
   ctx.fill();
@@ -1038,28 +1487,70 @@ export function drawDino(
   ctx.fill();
 
   // Expressive eye + playful brow
-  ctx.fillStyle = skin.eyeIris;
+  ctx.fillStyle = animState === 'stumble' ? '#FFFFFF' : skin.eyeIris;
   ctx.beginPath();
-  ctx.ellipse(22, -10, 9, 10, 0, 0, Math.PI * 2);
+  ctx.ellipse(22, -10, animState === 'stumble' ? 10 : 9, animState === 'stumble' ? 11 : 10, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = INK;
   ctx.beginPath();
-  ctx.arc(25, -9, 4.5, 0, Math.PI * 2);
+  ctx.arc(25, -9, animState === 'stumble' ? 3 : 4.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
   ctx.arc(26.5, -11, 1.8, 0, Math.PI * 2);
   ctx.fill();
 
-  // Angled determined brow
+  // Angled brow reflects chase / roar / stumble / bite mood!
   ctx.strokeStyle = skin.bodyDark;
   ctx.lineWidth = 4.5;
   ctx.beginPath();
-  ctx.moveTo(12, -21);
-  ctx.lineTo(31, -16);
+  if (animState === 'stumble') {
+    ctx.moveTo(12, -18);
+    ctx.lineTo(31, -24);
+  } else if (animState === 'bite') {
+    ctx.moveTo(10, -23);
+    ctx.lineTo(33, -13);
+  } else {
+    ctx.moveTo(12, -21);
+    ctx.lineTo(31, -16);
+  }
   ctx.stroke();
+
+  // Expressive comic cues: roar arcs, stumble sweat drop, bite snap lines
+  if (animState === 'roar') {
+    const wave = (time * 3.5) % 1;
+    ctx.strokeStyle = `rgba(255, 225, 130, ${0.85 - wave * 0.5})`;
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 2; i++) {
+      const r = 18 + i * 16 + wave * 18;
+      ctx.beginPath();
+      ctx.arc(62, 16, r, -0.55, 0.55);
+      ctx.stroke();
+    }
+  } else if (animState === 'stumble') {
+    ctx.fillStyle = '#8FE3F9';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const dropY = -28 + Math.sin(time * 12) * 3;
+    ctx.moveTo(2, dropY - 9);
+    ctx.quadraticCurveTo(9, dropY + 2, 2, dropY + 6);
+    ctx.quadraticCurveTo(-5, dropY + 2, 2, dropY - 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (animState === 'bite') {
+    ctx.strokeStyle = 'rgba(255, 248, 235, 0.85)';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(72, -2);
+    ctx.lineTo(86, -8);
+    ctx.moveTo(74, 14);
+    ctx.lineTo(88, 18);
+    ctx.stroke();
+  }
 
   ctx.restore();
   ctx.restore();
@@ -1069,7 +1560,9 @@ function drawObstacle(
   ctx: CanvasRenderingContext2D,
   obs: Obstacle,
   groundY: number,
-  time: number
+  time: number,
+  rimGlowAlpha = 0,
+  rimGlowColor = '#FFF3D1'
 ): void {
   const bottomY = groundY - obs.yOffset;
   ctx.save();
@@ -1080,6 +1573,16 @@ function drawObstacle(
 
   if (obs.hit) {
     ctx.globalAlpha = 0.4;
+  }
+
+  // Subtle pale rim highlight halo behind obstacles in dusk/night/dust/ash so silhouettes always pop
+  if (rimGlowAlpha > 0.14 && !obs.hit) {
+    ctx.save();
+    ctx.globalAlpha = rimGlowAlpha * 0.28;
+    ctx.fillStyle = rimGlowColor;
+    drawRoundedRect(ctx, obs.x - 5, bottomY - obs.height - 5, obs.width + 10, obs.height + 10, 14);
+    ctx.fill();
+    ctx.restore();
   }
 
   if (obs.kind === 'cactus') {
@@ -1334,11 +1837,16 @@ function drawCollectible(
   groundY: number,
   time: number
 ): void {
-  const cy = groundY - item.yOffset + Math.sin(item.bobPhase) * 7;
+  const bobY = Math.sin(item.bobPhase) * 8;
+  const sway = item.kind === 'amber' ? Math.sin(item.bobPhase * 0.6 + item.id) * 0.08 : Math.sin(item.bobPhase * 0.72 + item.id) * 0.1;
+  const breathe = 1 + Math.sin(item.bobPhase * 0.85 + item.id) * 0.045;
+  const cy = groundY - item.yOffset + bobY;
   ctx.save();
   ctx.translate(item.x, cy);
+  ctx.rotate(sway);
+  ctx.scale(breathe, breathe);
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.8;
+  ctx.lineWidth = 2.6;
   ctx.lineJoin = 'round';
 
   if (item.kind === 'amber') {
@@ -1395,7 +1903,7 @@ function drawCollectible(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('2×', 0, 3);
-  } else {
+  } else if (item.kind === 'shield') {
     // Protective Shield — turquoise-and-gold shield emblem
     const pulse = 1 + Math.sin(time * 6 + item.id) * 0.08;
     ctx.fillStyle = 'rgba(86, 214, 232, 0.35)';
@@ -1421,8 +1929,323 @@ function drawCollectible(
     ctx.quadraticCurveTo(-9, 4, -9, -7);
     ctx.closePath();
     ctx.fill();
+  } else if (item.kind === 'magnet') {
+    // Amber Magnet — emerald/gold horseshoe magnet
+    const pulse = 1 + Math.sin(time * 7 + item.id) * 0.09;
+    ctx.fillStyle = 'rgba(72, 187, 120, 0.32)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 28 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.arc(0, -2, 11, Math.PI, 0, true);
+    ctx.stroke();
+    ctx.strokeStyle = '#48BB78';
+    ctx.lineWidth = 8.5;
+    ctx.beginPath();
+    ctx.arc(0, -2, 11, Math.PI, 0, true);
+    ctx.stroke();
+
+    // Magnet pole caps
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.5;
+    ctx.fillStyle = '#FFD166';
+    ctx.fillRect(-16, -14, 10, 12);
+    ctx.strokeRect(-16, -14, 10, 12);
+    ctx.fillRect(6, -14, 10, 12);
+    ctx.strokeRect(6, -14, 10, 12);
+  } else if (item.kind === 'rocket') {
+    // Rocket Dash Boost — blazing angled cartoon rocket
+    const pulse = 1 + Math.sin(time * 10 + item.id) * 0.1;
+    ctx.fillStyle = 'rgba(255, 123, 41, 0.34)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 30 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.rotate(-Math.PI / 5);
+    // Exhaust flame
+    ctx.fillStyle = '#FFE17D';
+    ctx.beginPath();
+    ctx.moveTo(-18, -5);
+    ctx.lineTo(-28 - Math.sin(time * 24) * 3, 0);
+    ctx.lineTo(-18, 5);
+    ctx.closePath();
+    ctx.fill();
+    // Rocket body
+    ctx.fillStyle = '#FFF8EB';
+    ctx.beginPath();
+    ctx.moveTo(-14, -9);
+    ctx.lineTo(6, -9);
+    ctx.quadraticCurveTo(20, 0, 6, 9);
+    ctx.lineTo(-14, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Coral nose cone & fins
+    ctx.fillStyle = '#E85D3F';
+    ctx.beginPath();
+    ctx.moveTo(6, -9);
+    ctx.quadraticCurveTo(22, 0, 6, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#56D6E8';
+    ctx.beginPath();
+    ctx.arc(-1, 0, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (item.kind === 'heart') {
+    // Heart Leaf Heal — coral heart cradled by emerald leaves
+    const pulse = 1 + Math.sin(time * 8 + item.id) * 0.1;
+    ctx.fillStyle = 'rgba(232, 93, 63, 0.28)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 28 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#48BB78';
+    ctx.beginPath();
+    ctx.ellipse(-10, 12, 10, 5, -0.4, 0, Math.PI * 2);
+    ctx.ellipse(10, 12, 10, 5, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#E85D3F';
+    ctx.beginPath();
+    ctx.moveTo(0, 12);
+    ctx.bezierCurveTo(-18, -2, -16, -18, 0, -7);
+    ctx.bezierCurveTo(16, -18, 18, -2, 0, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (item.kind === 'fossil') {
+    // Collectible Golden Fossil (collect 3 to Ride the T-Rex!)
+    const pulse = 1 + Math.sin(time * 7 + item.id) * 0.1;
+    ctx.fillStyle = 'rgba(255, 225, 125, 0.36)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 30 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rounded golden-cream fossil medallion
+    ctx.fillStyle = '#F7E7C4';
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Spiral ammonite shell etched in warm amber brown
+    ctx.strokeStyle = '#9C5E2B';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let a = 0; a <= Math.PI * 3.1; a += 0.35) {
+      const r = 1.6 + a * 1.15;
+      const sx = Math.cos(a) * r;
+      const sy = Math.sin(a) * r;
+      if (a === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+
+    // Little sparkle dot
+    ctx.fillStyle = '#FFD166';
+    ctx.beginPath();
+    ctx.arc(9, -9, 3.4, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Slow-Mo Fossil Clock — sapphire & gold pocket clock
+    const pulse = 1 + Math.sin(time * 6 + item.id) * 0.08;
+    ctx.fillStyle = 'rgba(102, 157, 246, 0.3)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 29 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#669DF6';
+    ctx.beginPath();
+    ctx.arc(0, 1, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFF8EB';
+    ctx.beginPath();
+    ctx.arc(0, 1, 11.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 1);
+    ctx.lineTo(0, -6);
+    ctx.moveTo(0, 1);
+    ctx.lineTo(5.5, 3.5);
+    ctx.stroke();
   }
 
+  ctx.restore();
+}
+
+function drawForegroundPlants(
+  ctx: CanvasRenderingContext2D,
+  worldLeft: number,
+  worldRight: number,
+  groundY: number,
+  scrollX: number,
+  time: number,
+  terrainId: TerrainId,
+  isWinter: boolean
+): void {
+  const fgScroll = scrollX * 1.22;
+  const step = 195;
+  const start = Math.floor(worldLeft / step) * step - (fgScroll % step);
+  const darkColor = isWinter
+    ? '#2E5670'
+    : terrainId === 'volcano'
+      ? '#3D2224'
+      : terrainId === 'jungle'
+        ? '#1F4F32'
+        : '#4A2B1D';
+  const leafColor = isWinter
+    ? '#5C93B2'
+    : terrainId === 'volcano'
+      ? '#6B332E'
+      : terrainId === 'jungle'
+        ? '#2E7D4F'
+        : '#5C6F38';
+  const accentColor = isWinter
+    ? '#EEF8FF'
+    : terrainId === 'volcano'
+      ? '#E85D3F'
+      : '#8DB354';
+
+  // Keep lush silhouettes anchored below the active play lane (groundY + 86..bottom)
+  const baseY = groundY + 134;
+  ctx.save();
+  for (let px = start; px < worldRight + step; px += step) {
+    const idx = Math.abs(Math.floor((px + fgScroll) / step));
+    const sway = Math.sin(time * 2.0 + idx * 1.7) * 4;
+    const h = 44 + (idx % 3) * 10;
+    ctx.save();
+    ctx.translate(px, baseY);
+
+    if (isWinter) {
+      // Foreground frosted rounded pine cluster
+      ctx.fillStyle = darkColor;
+      ctx.beginPath();
+      ctx.moveTo(-40, 14);
+      ctx.quadraticCurveTo(-20, -h * 0.55, sway * 0.3, -h);
+      ctx.quadraticCurveTo(20, -h * 0.55, 40, 14);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.moveTo(-16, -h * 0.44);
+      ctx.quadraticCurveTo(-6, -h * 0.72, sway * 0.3, -h);
+      ctx.quadraticCurveTo(6, -h * 0.72, 16, -h * 0.44);
+      ctx.quadraticCurveTo(0, -h * 0.32, -16, -h * 0.44);
+      ctx.closePath();
+      ctx.fill();
+    } else if (idx % 2 === 0) {
+      // Soft rounded cartoon fern fan
+      ctx.fillStyle = darkColor;
+      for (const b of [-2, -1, 0, 1, 2]) {
+        ctx.save();
+        ctx.rotate(b * 0.34 + sway * 0.008);
+        ctx.beginPath();
+        ctx.ellipse(0, -h * 0.56, 10, h * 0.56, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = leafColor;
+      for (const b of [-1, 0, 1]) {
+        ctx.save();
+        ctx.rotate(b * 0.28 + sway * 0.01);
+        ctx.beginPath();
+        ctx.ellipse(0, -h * 0.48, 7.5, h * 0.46, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else {
+      // Organic swaying grass blades rising from a cozy bush mound
+      ctx.fillStyle = darkColor;
+      ctx.beginPath();
+      ctx.arc(-20, 4, 24, Math.PI, 0);
+      ctx.arc(4, -2, 28, Math.PI, 0);
+      ctx.arc(26, 6, 20, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = leafColor;
+      ctx.beginPath();
+      ctx.arc(-6, -8, 19, Math.PI, 0);
+      ctx.arc(16, -4, 15, Math.PI, 0);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(-18 + sway * 0.5, -24, 6, 18, -0.32, 0, Math.PI * 2);
+      ctx.ellipse(2 + sway * 0.7, -34, 6.5, 22, 0.08, 0, Math.PI * 2);
+      ctx.ellipse(22 + sway * 0.4, -22, 5.5, 16, 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.arc(2 + sway * 0.4, -18, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawWeatherOverlay(
+  ctx: CanvasRenderingContext2D,
+  weather: WeatherState,
+  worldLeft: number,
+  worldRight: number,
+  skyTop: number,
+  groundY: number,
+  scrollX: number,
+  time: number,
+  reducedMotion: boolean
+): void {
+  if (weather.kind === 'clear' || weather.intensity <= 0.04) return;
+  const spanW = Math.max(1000, worldRight - worldLeft);
+  const spanH = Math.max(420, groundY - skyTop + 80);
+
+  ctx.save();
+  // Soft atmospheric haze across scene
+  ctx.fillStyle = weather.hazeColor;
+  ctx.globalAlpha = weather.hazeAlpha;
+  ctx.fillRect(worldLeft, skyTop, spanW, spanH + 140);
+
+  if (weather.kind === 'dust') {
+    const streakCount = reducedMotion ? 8 : Math.round(18 * weather.intensity);
+    ctx.strokeStyle = '#F5CFA0';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < streakCount; i++) {
+      const speed = reducedMotion ? 160 : 580 + (i % 4) * 140;
+      const sx =
+        worldLeft +
+        (((i * 197 - scrollX * 0.45 - time * speed) % spanW) + spanW) % spanW;
+      const sy = skyTop + 40 + ((i * 89 + Math.sin(time * 2 + i) * 18) % Math.max(200, groundY - skyTop));
+      ctx.globalAlpha = weather.intensity * (0.24 + (i % 3) * 0.08);
+      ctx.lineWidth = 2 + (i % 2) * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + 68 + (i % 3) * 24, sy + 10);
+      ctx.stroke();
+    }
+  } else if (weather.kind === 'ash') {
+    const flakeCount = reducedMotion ? 10 : Math.round(28 * weather.intensity);
+    for (let i = 0; i < flakeCount; i++) {
+      const fall = reducedMotion ? 22 : 52 + (i % 4) * 18;
+      const ax =
+        worldLeft +
+        (((i * 173 - scrollX * 0.25 - time * (38 + (i % 3) * 14)) % spanW) + spanW) % spanW;
+      const ay = skyTop + ((i * 101 + time * fall) % spanH);
+      const isEmber = i % 5 === 0;
+      ctx.fillStyle = isEmber ? '#FFB74D' : '#3C3538';
+      ctx.globalAlpha = weather.intensity * (isEmber ? 0.65 : 0.48);
+      ctx.beginPath();
+      ctx.arc(ax, ay, isEmber ? 2.6 : 2.2 + (i % 3) * 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
   ctx.restore();
 }
 
@@ -1432,7 +2255,9 @@ export function renderGame(
   viewportW: number,
   viewportH: number,
   outfit: RunnerOutfit,
-  dinoSkin: DinoSkin
+  dinoSkin: DinoSkin,
+  vehicle?: RideableItem,
+  vehicleSkin?: RideableSkin
 ): void {
   const { worldWidth, worldHeight, groundY } = GAME_CONFIG;
 
@@ -1455,11 +2280,21 @@ export function renderGame(
       : viewportH * 0.81;
   const offsetY = desiredGroundScreenY - groundY * scale;
 
-  // Fill entire viewport with warm sky gradient first (no letterbox seams ever!)
+  const terrain = getTerrainBlend(state.score);
+  const pal = terrain.palette;
+  const lighting = getTimeOfDayLighting(state.elapsedTime);
+  const weather = getWeatherState(state.elapsedTime, terrain.currentId);
+  const obstacleRimAlpha = Math.min(
+    0.9,
+    Math.max(lighting.rimGlowAlpha, weather.intensity * 0.55)
+  );
+  const obstacleRimColor = lighting.nightAmount >= 0.35 ? '#FFF3D1' : '#FFE8B0';
+
+  // Fill entire viewport with blended terrain sky gradient first (no letterbox seams ever!)
   const bgGrad = ctx.createLinearGradient(0, 0, 0, viewportH);
-  bgGrad.addColorStop(0, '#6BC0C9');
-  bgGrad.addColorStop(0.58, '#FFD8A8');
-  bgGrad.addColorStop(1, '#A65D2E');
+  bgGrad.addColorStop(0, pal.skyTop);
+  bgGrad.addColorStop(0.58, pal.skyMid);
+  bgGrad.addColorStop(1, pal.groundDeep);
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, viewportW, viewportH);
 
@@ -1476,29 +2311,105 @@ export function renderGame(
   const skyTop = -offsetY / scale - 160;
   const groundBottom = visibleWorldH + Math.abs(offsetY / scale) + 400;
 
-  // 1. Warm sunlit sky gradient spanning full visible width
+  // 1. Blended Sky Gradient spanning full visible width
   const skyGrad = ctx.createLinearGradient(0, Math.min(-180, skyTop), 0, groundY);
-  skyGrad.addColorStop(0, '#6EC1CA');
-  skyGrad.addColorStop(0.45, '#F5C486');
-  skyGrad.addColorStop(1, '#FFE1B5');
+  skyGrad.addColorStop(0, pal.skyTop);
+  skyGrad.addColorStop(0.45, pal.skyMid);
+  skyGrad.addColorStop(1, pal.skyBottom);
   ctx.fillStyle = skyGrad;
   ctx.fillRect(worldLeft, skyTop, worldRight - worldLeft, groundY - skyTop);
 
-  // 2. Cream Sun disk with warm rings
-  const sunX = 960;
-  const sunY = 148;
-  ctx.fillStyle = 'rgba(255, 245, 214, 0.28)';
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 106, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255, 245, 214, 0.5)';
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 78, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#FFF5D6';
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 54, 0, Math.PI * 2);
-  ctx.fill();
+  // 1a. Smooth Day/Sunset/Night sky tint overlay (keeps Christmas Wonderland luminous)
+  const skyWashFactor = terrain.isChristmas ? 0.35 : 1;
+  if (lighting.skyTintAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha = lighting.skyTintAlpha * skyWashFactor;
+    ctx.fillStyle = lighting.skyTintColor;
+    ctx.fillRect(worldLeft, skyTop, worldRight - worldLeft, groundY - skyTop);
+    ctx.restore();
+  }
+
+  // 1b. Twinkling Stars for Twilight, Christmas Wonderland, and Night cycle
+  const totalStarAlpha = Math.min(1, Math.max(pal.starAmount, lighting.extraStarAlpha * 0.9));
+  if (totalStarAlpha > 0.05) {
+    for (let i = 0; i < 32; i++) {
+      const sx = worldLeft + ((i * 197 + 83) % Math.max(900, worldRight - worldLeft));
+      const sy = skyTop + 40 + ((i * 131) % Math.max(120, groundY - skyTop - 180));
+      const twinkle = 0.45 + 0.55 * Math.sin(state.elapsedTime * (2.2 + (i % 3)) + i);
+      ctx.fillStyle = `rgba(255, 250, 224, ${totalStarAlpha * twinkle * 0.85})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.8 + (i % 2) * 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 1c. Shimmering Northern Lights Aurora (Glacier & Christmas Wonderland!)
+  if (pal.auroraAmount > 0.05) {
+    ctx.save();
+    ctx.globalAlpha = pal.auroraAmount * 0.34;
+    const auroraGrad = ctx.createLinearGradient(worldLeft, 40, worldRight, 190);
+    auroraGrad.addColorStop(0, '#56E0F5');
+    auroraGrad.addColorStop(0.5, '#59E8A5');
+    auroraGrad.addColorStop(1, '#B388FF');
+    ctx.strokeStyle = auroraGrad;
+    ctx.lineWidth = 42;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let ax = worldLeft; ax <= worldRight; ax += 80) {
+      const ay = 108 + Math.sin(ax * 0.0055 + state.elapsedTime * 0.8) * 34;
+      if (ax === worldLeft) ctx.moveTo(ax, ay);
+      else ctx.lineTo(ax, ay);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. Sun arching across the day -> sunset sky, handing off to a glowing Crescent Moon at night
+  const sunVisibility = terrain.isChristmas ? 1 : Math.max(0, 1 - lighting.moonAlpha * 1.15);
+  if (sunVisibility > 0.02) {
+    const sunX = 960 - (lighting.sunArc - 0.35) * 180;
+    const sunY = terrain.isChristmas
+      ? 148
+      : 148 + Math.pow(lighting.sunArc - 0.35, 2) * 260;
+    ctx.save();
+    ctx.globalAlpha = 0.28 * sunVisibility;
+    ctx.fillStyle = lighting.sunsetAmount > 0.25 ? '#FF9B54' : pal.sunGlow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 106, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.5 * sunVisibility;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = sunVisibility;
+    ctx.fillStyle = lighting.sunsetAmount > 0.3 ? '#FFD166' : pal.sunCore;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 54, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  if (lighting.moonAlpha > 0.04 && !terrain.isChristmas) {
+    const moonX = 920;
+    const moonY = 128;
+    ctx.save();
+    ctx.globalAlpha = lighting.moonAlpha * 0.25;
+    ctx.fillStyle = '#D9ECFF';
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, 68, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = lighting.moonAlpha;
+    ctx.fillStyle = '#FFF9E6';
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, 36, 0, Math.PI * 2);
+    ctx.fill();
+    // Crescent shadow cutout
+    ctx.fillStyle = '#1E2C59';
+    ctx.beginPath();
+    ctx.arc(moonX + 13, moonY - 7, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // 3. Drifting Clouds
   const cloudDrift = state.scrollX * 0.06 + state.elapsedTime * (state.reducedMotion ? 3 : 10);
@@ -1510,16 +2421,16 @@ export function renderGame(
   ];
   for (const c of cloudSpecs) {
     const wrappedX = ((c.x - cloudDrift) % (worldWidth + 360) + (worldWidth + 360)) % (worldWidth + 360) - 180;
-    drawCloud(ctx, wrappedX, c.y, c.s);
+    drawCloud(ctx, wrappedX, c.y, c.s, pal.cloudFill, pal.cloudShade);
   }
 
-  // 4. Distant Volcano & Peaks (placed off-center so Title sky stays calm)
+  // 4. Distant Volcano / Snow Peak
   const farOffset = state.scrollX * 0.1;
   const volcanoX = (((1040 - farOffset) % 1900) + 1900) % 1900 - 260;
-  drawVolcano(ctx, volcanoX, groundY - 12, state.elapsedTime);
+  drawVolcano(ctx, volcanoX, groundY - 12, state.elapsedTime, pal);
 
-  // Far teal mountain ridge
-  ctx.fillStyle = '#56949B';
+  // Far mountain ridge
+  ctx.fillStyle = pal.farPeak;
   ctx.beginPath();
   ctx.moveTo(worldLeft, groundY);
   for (let i = -2; i < 10; i++) {
@@ -1531,37 +2442,37 @@ export function renderGame(
   ctx.closePath();
   ctx.fill();
 
-  // 5. Midground Terracotta Canyon Mesas
+  // 5. Midground Mesas / Glacier Cliffs
   const mesaOffset = state.scrollX * 0.24;
   const mesaLoop = 1700;
   const mesas = [
-    { x: 80, w: 280, h: 165, c: '#D87551', s: '#B8543B', t: '#EAA16F' },
-    { x: 520, w: 340, h: 130, c: '#C96144', s: '#A34730', t: '#E39063' },
-    { x: 1020, w: 260, h: 185, c: '#DD7B55', s: '#BA573C', t: '#F0AE7C' },
-    { x: 1380, w: 250, h: 120, c: '#C96446', s: '#A84B32', t: '#E59666' },
+    { x: 80, w: 280, h: 165 },
+    { x: 520, w: 340, h: 130 },
+    { x: 1020, w: 260, h: 185 },
+    { x: 1380, w: 250, h: 120 },
   ];
   for (const m of mesas) {
     const mx = (((m.x - mesaOffset) % mesaLoop) + mesaLoop) % mesaLoop - 320;
-    drawMesa(ctx, mx, groundY - 8, m.w, m.h, m.c, m.s, m.t);
+    drawMesa(ctx, mx, groundY - 8, m.w, m.h, pal.mesaMain, pal.mesaShadow, pal.mesaTop);
   }
 
-  // Rolling warm valley grass shelf behind road
-  ctx.fillStyle = '#89B058';
+  // Rolling valley shelf behind road
+  ctx.fillStyle = pal.valleyTop;
   ctx.fillRect(worldLeft, groundY - 26, worldRight - worldLeft, 28);
-  ctx.fillStyle = '#6B9244';
+  ctx.fillStyle = pal.valleyBottom;
   ctx.fillRect(worldLeft, groundY - 10, worldRight - worldLeft, 14);
 
-  // 6. Midground Scenery (abandoned vintage parked cars, ferns, bushes, trail signs)
+  // 6. Midground Scenery (cars, ferns/pines, bushes, candy-cane signposts)
   for (const prop of state.scenery) {
-    drawSceneryProp(ctx, prop, groundY, state.elapsedTime);
+    drawSceneryProp(ctx, prop, groundY, state.elapsedTime, terrain.isChristmas, terrain.isWinter);
   }
 
-  // 7. Foreground Running Track (high-contrast sandstone lane)
-  ctx.fillStyle = '#E5AE62';
+  // 7. Foreground Running Track (high-contrast biome lane)
+  ctx.fillStyle = pal.groundTop;
   ctx.fillRect(worldLeft, groundY, worldRight - worldLeft, 28);
-  ctx.fillStyle = '#C97B40';
+  ctx.fillStyle = pal.groundMid;
   ctx.fillRect(worldLeft, groundY + 26, worldRight - worldLeft, 48);
-  ctx.fillStyle = '#A65D2E';
+  ctx.fillStyle = pal.groundDeep;
   ctx.fillRect(worldLeft, groundY + 70, worldRight - worldLeft, groundBottom);
 
   // Bold ground line so feet placement is unmistakable
@@ -1572,8 +2483,8 @@ export function renderGame(
   ctx.lineTo(worldRight, groundY);
   ctx.stroke();
 
-  // Scrolling ground pebbles & sand dashes
-  ctx.fillStyle = '#9C582B';
+  // Scrolling ground pebbles & sand/snow dashes
+  ctx.fillStyle = pal.pebble;
   const pebbleStep = 85;
   const pShift = state.scrollX % pebbleStep;
   const pebbleStart = Math.floor(worldLeft / pebbleStep) * pebbleStep - pShift;
@@ -1582,91 +2493,440 @@ export function renderGame(
     ctx.beginPath();
     ctx.ellipse(px, groundY + 14 + (hash % 3) * 14, 9 + (hash % 5), 3.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#B86A3B';
+    ctx.fillStyle = pal.dash;
     ctx.fillRect(px + 34, groundY + 28 + (hash % 2) * 12, 16, 4);
-    ctx.fillStyle = '#9C582B';
+    ctx.fillStyle = pal.pebble;
   }
 
-  // Speed lines during 2x energy fruit boost
-  if (state.multiplierTimer > 0 && state.phase === 'playing') {
-    ctx.strokeStyle = 'rgba(255, 242, 178, 0.52)';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 6; i++) {
-      const ly = 120 + i * 62;
-      const lx = worldWidth - ((state.elapsedTime * 900 + i * 240) % (worldWidth + 240));
+  // Falling cartoon snow for Glacier & Christmas Wonderland
+  if (pal.snowAmount > 0.05) {
+    const spanW = Math.max(1000, worldRight - worldLeft);
+    const flakeCount = Math.round(36 * pal.snowAmount);
+    ctx.fillStyle = '#FFFFFF';
+    for (let i = 0; i < flakeCount; i++) {
+      const fall = state.reducedMotion ? 20 : 85 + (i % 4) * 24;
+      const sx =
+        worldLeft +
+        (((i * 173 - state.scrollX * 0.22 - state.elapsedTime * 32) % spanW) + spanW) % spanW;
+      const sy = skyTop + (((i * 97 + state.elapsedTime * fall) % (groundY - skyTop + 40)) + 0);
+      ctx.globalAlpha = 0.55 + (i % 3) * 0.14;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.5 + (i % 3) * 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Rising warm volcanic embers in Ember Badlands
+  if (pal.emberAmount > 0.05 && !state.reducedMotion) {
+    const spanW = Math.max(1000, worldRight - worldLeft);
+    for (let i = 0; i < 16; i++) {
+      const ex = worldLeft + (((i * 211 - state.scrollX * 0.15) % spanW) + spanW) % spanW;
+      const ey = groundY - ((i * 73 + state.elapsedTime * (45 + (i % 3) * 18)) % 360);
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 214, 102, 0.65)' : 'rgba(255, 112, 67, 0.55)';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Subtle biome atmosphere motes: sunlit canyon dust specks, jungle pollen, twilight/night fireflies
+  if (!state.reducedMotion && pal.snowAmount < 0.1 && pal.emberAmount < 0.1) {
+    const spanW = Math.max(1000, worldRight - worldLeft);
+    const isTwilight = terrain.currentId === 'twilight' || pal.starAmount > 0.25;
+    const isJungle = terrain.currentId === 'jungle';
+    const moteCount = isTwilight ? 14 : 10;
+    for (let i = 0; i < moteCount; i++) {
+      const driftX = (i * 197 - state.scrollX * (0.14 + (i % 3) * 0.04) - state.elapsedTime * (isTwilight ? 16 : 28)) % spanW;
+      const mx = worldLeft + ((driftX % spanW) + spanW) % spanW;
+      const waveY = Math.sin(state.elapsedTime * (isTwilight ? 2.4 : 1.5) + i * 1.9) * (isTwilight ? 18 : 10);
+      const my = groundY - 46 - ((i * 89) % 240) + waveY;
+      if (isTwilight) {
+        const pulse = 0.4 + 0.55 * Math.sin(state.elapsedTime * 3.8 + i * 2.3);
+        ctx.fillStyle = `rgba(255, 232, 133, ${0.22 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(255, 248, 204, ${0.88 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = isJungle ? 'rgba(220, 250, 175, 0.36)' : 'rgba(255, 242, 204, 0.32)';
+        ctx.beginPath();
+        ctx.arc(mx, my, 2 + (i % 2) * 1.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // Speed lines during 2x energy fruit, Rocket Dash, Near-Miss Boost Surge, or Riding T-Rex
+  if (
+    (state.multiplierTimer > 0 ||
+      state.rocketTimer > 0 ||
+      state.nearMissBoostTimer > 0 ||
+      state.rideTimer > 0) &&
+    state.phase === 'playing'
+  ) {
+    const isHigh = state.rocketTimer > 0 || state.rideTimer > 0;
+    ctx.strokeStyle =
+      state.rideTimer > 0
+        ? 'rgba(255, 214, 102, 0.72)'
+        : state.rocketTimer > 0
+          ? 'rgba(255, 190, 92, 0.65)'
+          : state.nearMissBoostTimer > 0
+            ? 'rgba(86, 224, 245, 0.62)'
+            : 'rgba(255, 242, 178, 0.52)';
+    ctx.lineWidth = isHigh ? 4.2 : 3;
+    const count = isHigh ? 10 : 6;
+    for (let i = 0; i < count; i++) {
+      const ly = 72 + i * 44;
+      const lx =
+        worldWidth -
+        ((state.elapsedTime * (isHigh ? 1480 : 940) + i * 210) % (worldWidth + 240));
       ctx.beginPath();
       ctx.moveTo(lx, ly);
-      ctx.lineTo(lx + 72, ly);
+      ctx.lineTo(lx + (isHigh ? 116 : 74), ly);
       ctx.stroke();
     }
   }
 
-  // 8. Obstacles
-  for (const obs of state.obstacles) {
-    drawObstacle(ctx, obs, groundY, state.elapsedTime);
+  // Soft ambient world wash behind gameplay entities so obstacles ALWAYS stand out brightly
+  if (lighting.worldWashAlpha > 0.01 && !terrain.isChristmas) {
+    ctx.save();
+    ctx.globalAlpha = lighting.worldWashAlpha;
+    ctx.fillStyle = lighting.worldWashColor;
+    ctx.fillRect(worldLeft, skyTop, worldRight - worldLeft, groundBottom - skyTop);
+    ctx.restore();
   }
 
-  // 9. Collectibles (Amber, Energy Fruit, Shield)
+  // Soft sapphire horizon tint while Slow-Mo is active
+  if (state.slowMoTimer > 0 && state.phase === 'playing') {
+    ctx.fillStyle = 'rgba(102, 157, 246, 0.14)';
+    ctx.fillRect(worldLeft, skyTop, worldRight - worldLeft, groundBottom - skyTop);
+  }
+
+  // 7b. Route Choice Segments: High Ledge (bonus amber & risk) + Low Dark Tunnel (safe & dim)
+  for (const route of state.routes) {
+    drawRouteSegment(ctx, route, groundY, state.elapsedTime);
+  }
+
+  // 7c. Interactive Ice Slide patches drawn flush onto the running track beneath characters
+  for (const haz of state.hazards) {
+    if (haz.kind === 'ice_patch') {
+      drawIcePatch(ctx, haz, groundY, state.elapsedTime);
+    }
+  }
+
+  // 8. Obstacles (with crisp rim highlights in sunset/night/weather)
+  for (const obs of state.obstacles) {
+    drawObstacle(ctx, obs, groundY, state.elapsedTime, obstacleRimAlpha, obstacleRimColor);
+  }
+
+  // 8a. Interactive Lava Geysers (telegraphed bubbling -> erupting magma plume -> cooling steam)
+  for (const haz of state.hazards) {
+    if (haz.kind === 'lava_geyser') {
+      drawLavaGeyser(ctx, haz, groundY, state.elapsedTime);
+    }
+  }
+
+  // 8b. Echo Canyon Roar Shockwaves
+  for (const wave of state.shockwaves) {
+    if (!wave.hit) {
+      drawShockwave(ctx, wave, groundY, state.elapsedTime);
+    }
+  }
+
+  // 9. Collectibles (Amber, Energy Fruit, Shield, Magnet, Rocket, Heart, Clock, Fossil)
   for (const item of state.pickups) {
     if (!item.collected) {
       drawCollectible(ctx, item, groundY, state.elapsedTime);
     }
   }
 
-  // 10. Pursuing Dinosaur (entire tail & snout stay inside viewport on all screens!)
-  const dinoX = 160 + state.dino.closeness * 102;
-  drawDino(
-    ctx,
-    dinoX,
-    groundY,
-    state.dino.strideCycle,
-    state.dino.jawOpen,
-    dinoSkin,
-    state.phase === 'gameover' ? 1.04 : 0.94
-  );
-
-  // 11. Human Runner
-  drawRunner(
-    ctx,
-    state.player.x,
-    groundY,
-    state.player.yOffset,
-    state.player.runCycle,
-    state.player.isGrounded,
-    state.player.isDucking,
-    state.player.squashX,
-    state.player.squashY,
-    outfit,
-    {
-      invulnTimer: state.player.invulnTimer,
-      flashTimer: state.player.flashTimer,
-      shieldTimer: state.shieldTimer,
-      multiplierTimer: state.multiplierTimer,
-      time: state.elapsedTime,
-      stumble: state.player.stumbleTimer > 0 || state.phase === 'gameover',
+  // 9b. Ghost Rival (personal best run racing ahead as a soft translucent runner!)
+  if (state.phase === 'playing' && state.bestGhost && state.countdownTimer <= 0) {
+    const ghostFrame = sampleGhostFrame(state.bestGhost, state.playTime);
+    if (ghostFrame.active) {
+      const ghostX = state.player.x + 62;
+      drawRunner(
+        ctx,
+        ghostX,
+        groundY,
+        ghostFrame.yOffset,
+        state.player.runCycle * 1.03,
+        ghostFrame.yOffset <= 2,
+        ghostFrame.isDucking,
+        1,
+        1,
+        {
+          ...outfit,
+          skin: '#D6F6FF',
+          hair: '#5ECFE8',
+          tunic: '#7CE8FF',
+          vest: '#3FA7C4',
+          shorts: '#2C6F85',
+          shoe: '#5ECFE8',
+          accent: '#FFFFFF',
+          accentDark: '#3FA7C4',
+        },
+        { time: state.elapsedTime, alpha: 0.38 }
+      );
+      ctx.save();
+      ctx.globalAlpha = 0.78;
+      ctx.font = '700 13px Fredoka, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#E0FBFF';
+      ctx.strokeStyle = '#1B3A4B';
+      ctx.lineWidth = 4;
+      const gy = groundY - ghostFrame.yOffset - (ghostFrame.isDucking ? 58 : 100);
+      ctx.strokeText('BEST', ghostX, gy);
+      ctx.fillText('BEST', ghostX, gy);
+      ctx.restore();
     }
-  );
+  }
 
-  // 12. Pooled Particles
+  // 10 & 11. Pursuing Dinosaur + Human Runner (OR Turn the Tables: Riding the T-Rex!)
+  if (state.rideTimer > 0 && state.phase === 'playing') {
+    const rideX = state.player.x - 10;
+    // Radiant golden stomp aura around ridden T-Rex
+    ctx.save();
+    const aura = ctx.createRadialGradient(rideX, groundY - 62, 16, rideX, groundY - 62, 118);
+    aura.addColorStop(0, 'rgba(255, 225, 125, 0.52)');
+    aura.addColorStop(0.6, 'rgba(255, 140, 66, 0.22)');
+    aura.addColorStop(1, 'rgba(255, 214, 102, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(rideX, groundY - 62, 118, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    drawDino(
+      ctx,
+      rideX,
+      groundY,
+      state.dino.strideCycle * 1.15,
+      0.38 + Math.sin(state.elapsedTime * 10) * 0.14,
+      dinoSkin,
+      1.04,
+      { state: 'chase', time: state.elapsedTime }
+    );
+    drawRunner(
+      ctx,
+      rideX + 4,
+      groundY,
+      98 + Math.abs(Math.sin(state.dino.strideCycle * 1.15)) * 10,
+      state.player.runCycle * 0.2,
+      false,
+      false,
+      1,
+      1,
+      outfit,
+      {
+        invulnTimer: 0,
+        shieldTimer: state.shieldTimer,
+        multiplierTimer: state.multiplierTimer,
+        magnetTimer: state.magnetTimer,
+        rocketTimer: 0,
+        time: state.elapsedTime,
+      }
+    );
+  } else {
+    const dinoX = 160 + state.dino.closeness * 102;
+    const dinoAnimState =
+      state.dino.biteTimer > 0 || state.phase === 'gameover'
+        ? 'bite'
+        : state.dino.roarTimer > 0
+          ? 'roar'
+          : state.dino.stumbleTimer > 0
+            ? 'stumble'
+            : 'chase';
+    drawDino(
+      ctx,
+      dinoX,
+      groundY,
+      state.dino.strideCycle,
+      state.dino.jawOpen,
+      dinoSkin,
+      state.phase === 'gameover' ? 1.04 : 0.94,
+      { state: dinoAnimState, time: state.elapsedTime }
+    );
+
+    const activeRide =
+      state.vehicleTimer > 0 && state.phase === 'playing' && vehicle && vehicleSkin
+        ? vehicle
+        : null;
+    const riderLift = activeRide ? activeRide.riderOffsetY : 0;
+
+    if (activeRide && vehicleSkin) {
+      drawRideable(
+        ctx,
+        state.player.x,
+        groundY,
+        state.player.yOffset,
+        activeRide,
+        vehicleSkin,
+        state.elapsedTime,
+        state.player.isDucking
+      );
+    }
+
+    drawRunner(
+      ctx,
+      state.player.x,
+      groundY,
+      state.player.yOffset + riderLift,
+      activeRide ? state.player.runCycle * 0.14 : state.player.runCycle,
+      activeRide ? false : state.player.isGrounded,
+      state.player.isDucking,
+      state.player.squashX,
+      state.player.squashY,
+      outfit,
+      {
+        invulnTimer: state.player.invulnTimer,
+        flashTimer: state.player.flashTimer,
+        shieldTimer: state.shieldTimer,
+        multiplierTimer: state.multiplierTimer,
+        magnetTimer: state.magnetTimer,
+        rocketTimer: state.rocketTimer,
+        time: state.elapsedTime,
+        stumble: state.player.stumbleTimer > 0,
+        crash: state.phase === 'gameover',
+      }
+    );
+
+    // Crisp icy speed sheen beneath runner boots while sliding across glacial ice
+    if ((state.onIce || state.iceSlideTimer > 0) && state.player.isGrounded && state.phase === 'playing') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(224, 251, 255, 0.88)';
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(state.player.x - 42, groundY - 3);
+      ctx.lineTo(state.player.x + 12, groundY - 3);
+      ctx.moveTo(state.player.x - 56, groundY - 9);
+      ctx.lineTo(state.player.x - 20, groundY - 9);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Low-visibility atmospheric vignette when traveling safely through the Low Dark Tunnel
+  if (state.inTunnel && state.phase === 'playing') {
+    ctx.save();
+    const spot = ctx.createRadialGradient(
+      state.player.x,
+      groundY - 46,
+      58,
+      state.player.x,
+      groundY - 46,
+      360
+    );
+    spot.addColorStop(0, 'rgba(18, 12, 24, 0)');
+    spot.addColorStop(0.55, 'rgba(18, 12, 24, 0.36)');
+    spot.addColorStop(1, 'rgba(18, 12, 24, 0.72)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(worldLeft, skyTop, worldRight - worldLeft, groundBottom - skyTop);
+    ctx.restore();
+  }
+
+  // 12. Pooled Particles (rings, spinning 4-point stars, directional sparks, diamonds, dust)
   for (const p of state.particles) {
     if (!p.active) continue;
-    const alpha = Math.max(0, p.life / p.maxLife);
+    const progress = 1 - Math.max(0, p.life / p.maxLife);
+    const alpha = Math.max(0, 1 - Math.pow(progress, p.shape === 'ring' ? 1.55 : 1.7));
+    const scaleEnd = p.scaleEnd ?? (p.shape === 'ring' ? 3.2 : p.shape === 'dust' ? 1.6 : 0.35);
+    const scale = 1 + (scaleEnd - 1) * (1 - Math.pow(1 - progress, 2));
+    const r = p.size * scale;
+
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = p.color;
     ctx.translate(p.x, p.y);
-    if (p.shape === 'diamond') {
-      ctx.rotate(Math.PI / 4);
-      ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
-    } else {
+    if (p.shape === 'ring') {
+      const lw = Math.max(1.5, 5.5 * (1 - progress * 0.72));
+      if (p.outline) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = lw + 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = lw;
       ctx.beginPath();
-      ctx.arc(0, 0, p.size * (p.shape === 'dust' ? 1 + (1 - alpha) * 0.6 : 1), 0, Math.PI * 2);
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (p.shape === 'star') {
+      ctx.rotate(p.rot ?? 0);
+      const inner = r * 0.34;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const ang = (i * Math.PI) / 4;
+        const rad = i % 2 === 0 ? r : inner;
+        if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+        else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+      }
+      ctx.closePath();
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      if (p.outline) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+    } else if (p.shape === 'spark') {
+      const angle = Math.abs(p.vx) + Math.abs(p.vy) > 4 ? Math.atan2(p.vy, p.vx) : p.rot ?? 0;
+      ctx.rotate(angle);
+      const len = Math.max(4, r * 1.45);
+      const thick = Math.max(2, r * 0.38);
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, len, thick, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.shape === 'diamond') {
+      ctx.rotate((p.rot ?? 0) + Math.PI / 4);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-r / 2, -r / 2, r, r);
+      if (p.outline) {
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(-r / 2, -r / 2, r, r);
+      }
+    } else {
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
   }
 
-  // 13. Floating Score / Status Pops
+  // 13. Occasional dust storm streaks & volcanic ash weather overlay
+  drawWeatherOverlay(
+    ctx,
+    weather,
+    worldLeft,
+    worldRight,
+    skyTop,
+    groundY,
+    state.scrollX,
+    state.elapsedTime,
+    state.reducedMotion
+  );
+
+  // 14. Layer 4+ Fast-scrolling foreground plant silhouettes along bottom edge
+  drawForegroundPlants(
+    ctx,
+    worldLeft,
+    worldRight,
+    groundY,
+    state.scrollX,
+    state.elapsedTime,
+    terrain.currentId,
+    terrain.isWinter
+  );
+
+  // 15. Floating Score / Status Pops
   for (const pop of state.pops) {
     if (!pop.active) continue;
     const alpha = Math.max(0, pop.life / pop.maxLife);
@@ -1682,6 +2942,564 @@ export function renderGame(
     ctx.fillStyle = pop.color;
     ctx.fillText(pop.text, pop.x, pop.y);
     ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+function drawRouteSegment(
+  ctx: CanvasRenderingContext2D,
+  route: RouteSegment,
+  groundY: number,
+  time: number
+): void {
+  const deckY = groundY - route.ledgeY;
+  ctx.save();
+
+  // Dark cave tunnel backdrop underneath the high ledge (safe & cozy-dim!)
+  ctx.fillStyle = 'rgba(30, 20, 32, 0.72)';
+  drawRoundedRect(ctx, route.x + 6, deckY + 20, route.width - 12, route.ledgeY - 18, 12);
+  ctx.fill();
+
+  // Warm little hanging lanterns inside the tunnel roof
+  for (let i = 0; i < 4; i++) {
+    const lx = route.x + 88 + i * ((route.width - 176) / 3);
+    const ly = deckY + 34;
+    const flicker = 0.75 + 0.25 * Math.sin(time * 6 + i * 1.9);
+    ctx.fillStyle = `rgba(255, 209, 102, ${0.28 * flicker})`;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFE17D';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Timber support pillars framing the tunnel entrance/exit
+  ctx.fillStyle = '#6E4226';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.fillRect(route.x + 8, deckY + 18, 18, route.ledgeY - 18);
+  ctx.strokeRect(route.x + 8, deckY + 18, 18, route.ledgeY - 18);
+  ctx.fillRect(route.x + route.width - 26, deckY + 18, 18, route.ledgeY - 18);
+  ctx.strokeRect(route.x + route.width - 26, deckY + 18, 18, route.ledgeY - 18);
+
+  // High sandstone ledge platform deck (high reward, higher risk!)
+  ctx.fillStyle = '#D98E4E';
+  drawRoundedRect(ctx, route.x, deckY, route.width, 24, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  // Sunlit top ledge rim
+  ctx.fillStyle = '#F7C986';
+  drawRoundedRect(ctx, route.x + 6, deckY + 2, route.width - 12, 8, 4);
+  ctx.fill();
+
+  // Golden ↑ arrow cue right before ledge entrance inviting players to jump up!
+  const bob = Math.sin(time * 6) * 5;
+  ctx.fillStyle = '#FFD166';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(route.x - 16, deckY + 12 + bob);
+  ctx.lineTo(route.x - 28, deckY + 28 + bob);
+  ctx.lineTo(route.x - 20, deckY + 28 + bob);
+  ctx.lineTo(route.x - 20, deckY + 42 + bob);
+  ctx.lineTo(route.x - 12, deckY + 42 + bob);
+  ctx.lineTo(route.x - 12, deckY + 28 + bob);
+  ctx.lineTo(route.x - 4, deckY + 28 + bob);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawShockwave(
+  ctx: CanvasRenderingContext2D,
+  wave: Shockwave,
+  groundY: number,
+  time: number
+): void {
+  const cx = wave.x + wave.width * 0.5;
+  const cy = groundY - wave.yOffset - wave.height * 0.5;
+  const pulse = 1 + Math.sin(time * 18 + wave.phase) * 0.08;
+  const mainColor = wave.kind === 'low' ? '#FF7B4A' : '#56E0F5';
+  const coreColor = wave.kind === 'low' ? '#FFE17D' : '#E0FBFF';
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(pulse, pulse);
+
+  // Layered glowing Echo Canyon sound rings
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(-8, 0, wave.height * 0.56, -0.78, 0.78);
+  ctx.stroke();
+
+  ctx.strokeStyle = mainColor;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(-8, 0, wave.height * 0.56, -0.78, 0.78);
+  ctx.stroke();
+
+  ctx.strokeStyle = coreColor;
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.arc(-18, 0, wave.height * 0.42, -0.68, 0.68);
+  ctx.stroke();
+
+  // Clear mini cue label so players instantly read JUMP vs DUCK!
+  ctx.font = '700 13px Fredoka, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = coreColor;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 4;
+  const label = wave.kind === 'low' ? 'JUMP ↑' : 'DUCK ↓';
+  const ly = wave.kind === 'low' ? -wave.height * 0.72 : -wave.height * 0.62;
+  ctx.strokeText(label, 0, ly);
+  ctx.fillText(label, 0, ly);
+
+  ctx.restore();
+}
+
+function drawIcePatch(
+  ctx: CanvasRenderingContext2D,
+  hazard: BiomeHazard,
+  groundY: number,
+  time: number
+): void {
+  const { x, width, animOffset } = hazard;
+  ctx.save();
+
+  // Outer frosted halo on the snow/rock track
+  ctx.fillStyle = 'rgba(124, 232, 255, 0.34)';
+  drawRoundedRect(ctx, x - 6, groundY - 6, width + 12, 22, 11);
+  ctx.fill();
+
+  // Main crystalline ice slab with crisp cartoon ink outline
+  const iceGrad = ctx.createLinearGradient(x, groundY - 4, x, groundY + 14);
+  iceGrad.addColorStop(0, '#DFFBFF');
+  iceGrad.addColorStop(0.55, '#7AD9F5');
+  iceGrad.addColorStop(1, '#3D9EC7');
+  ctx.fillStyle = iceGrad;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  drawRoundedRect(ctx, x, groundY - 4, width, 16, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Diagonal glossy specular sheen streaks
+  ctx.save();
+  drawRoundedRect(ctx, x + 2, groundY - 2, width - 4, 12, 6);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  const stride = 56;
+  const shift = (time * 38) % stride;
+  for (let sx = x - 20 + shift; sx < x + width + 24; sx += stride) {
+    ctx.beginPath();
+    ctx.moveTo(sx, groundY + 14);
+    ctx.lineTo(sx + 14, groundY - 6);
+    ctx.lineTo(sx + 26, groundY - 6);
+    ctx.lineTo(sx + 12, groundY + 14);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Tiny twinkling frost diamonds along the surface inviting the player to slide!
+  for (let i = 0; i < 3; i++) {
+    const sx = x + width * (0.2 + i * 0.3);
+    const twinkle = 0.5 + 0.5 * Math.sin(time * 5 + animOffset + i * 2.1);
+    const sy = groundY - 12 - twinkle * 5;
+    const r = 3.2 + twinkle * 2.4;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#3D9EC7';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - r);
+    ctx.lineTo(sx + r * 0.7, sy);
+    ctx.lineTo(sx, sy + r);
+    ctx.lineTo(sx - r * 0.7, sy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Subtle mobile-readable cue on approach
+  ctx.font = '700 11px Fredoka, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.strokeStyle = '#1B3A4B';
+  ctx.lineWidth = 3.5;
+  ctx.fillStyle = '#E0FBFF';
+  ctx.strokeText('SLIDE »', x + 46, groundY - 16);
+  ctx.fillText('SLIDE »', x + 46, groundY - 16);
+
+  ctx.restore();
+}
+
+function drawLavaGeyser(
+  ctx: CanvasRenderingContext2D,
+  hazard: BiomeHazard,
+  groundY: number,
+  time: number
+): void {
+  const { x, width, height, animOffset } = hazard;
+  const cx = x + width / 2;
+  const geyser = getGeyserState(time, animOffset);
+  const colH = Math.max(8, height * geyser.heightRatio);
+
+  ctx.save();
+
+  // Soft warning glow ring on ground during telegraph & eruption
+  if (geyser.warnRatio > 0.08) {
+    const pulse = 1 + Math.sin(time * 16 + animOffset) * 0.14;
+    const glowGrad = ctx.createRadialGradient(cx, groundY - 4, 6, cx, groundY - 4, width * 0.92 * pulse);
+    glowGrad.addColorStop(0, `rgba(255, 198, 70, ${0.55 * geyser.warnRatio})`);
+    glowGrad.addColorStop(0.55, `rgba(255, 92, 42, ${0.32 * geyser.warnRatio})`);
+    glowGrad.addColorStop(1, 'rgba(255, 92, 42, 0)');
+    ctx.fillStyle = glowGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, groundY - 2, width * 0.92 * pulse, 24 * pulse, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Erupting magma plume (cartoon ink-outlined column with bright yellow core!)
+  if (geyser.phase === 'erupting' || geyser.heightRatio > 0.18) {
+    const topY = groundY - colH;
+    const wobble = Math.sin(time * 22 + animOffset) * 4;
+    const baseHalf = width * 0.34;
+    const tipHalf = width * 0.24 + (geyser.phase === 'erupting' ? 6 : 0);
+
+    // Outer fiery magma shell
+    const magGrad = ctx.createLinearGradient(cx, topY, cx, groundY);
+    magGrad.addColorStop(0, '#FFF1A8');
+    magGrad.addColorStop(0.28, '#FF9E3D');
+    magGrad.addColorStop(1, '#D93D26');
+    ctx.fillStyle = magGrad;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - baseHalf, groundY - 4);
+    ctx.quadraticCurveTo(cx - baseHalf * 0.72 + wobble, (topY + groundY) * 0.5, cx - tipHalf, topY + 12);
+    ctx.quadraticCurveTo(cx, topY - 12 - Math.abs(wobble), cx + tipHalf, topY + 12);
+    ctx.quadraticCurveTo(cx + baseHalf * 0.72 - wobble, (topY + groundY) * 0.5, cx + baseHalf, groundY - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bright incandescent inner core
+    ctx.fillStyle = 'rgba(255, 250, 210, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(cx - baseHalf * 0.44, groundY - 6);
+    ctx.quadraticCurveTo(cx + wobble * 0.4, (topY + groundY) * 0.5, cx, topY + 8);
+    ctx.quadraticCurveTo(cx - wobble * 0.4, (topY + groundY) * 0.5, cx + baseHalf * 0.44, groundY - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crown splash droplets during active eruption
+    if (geyser.phase === 'erupting') {
+      for (const side of [-1, 1]) {
+        const dropX = cx + side * (16 + Math.sin(time * 18 + side) * 5);
+        const dropY = topY + 2 + Math.abs(Math.cos(time * 14 + side)) * 8;
+        ctx.fillStyle = '#FFE17D';
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(dropX, dropY, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  } else if (geyser.phase === 'bubbling') {
+    // Telegraphing magma bubbles rising right inside the crater rim
+    for (let b = 0; b < 3; b++) {
+      const bp = ((time * 2.1 + animOffset + b * 0.34) % 1);
+      const bx = cx + (b - 1) * 12;
+      const by = groundY - 8 - bp * (18 + geyser.warnRatio * 14);
+      const br = 4.5 + Math.sin(bp * Math.PI) * 3.5;
+      ctx.fillStyle = b === 1 ? '#FFE17D' : '#FF7B29';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (geyser.phase === 'cooling') {
+    // Wispy safe steam puffs settling over the cooled crater
+    for (let s = 0; s < 2; s++) {
+      const sp = ((time * 1.4 + s * 0.5) % 1);
+      ctx.fillStyle = `rgba(242, 236, 228, ${0.58 * (1 - sp)})`;
+      ctx.beginPath();
+      ctx.arc(cx + (s === 0 ? -7 : 8), groundY - 14 - sp * 32, 9 + sp * 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Cracked volcanic stone crater rim
+  ctx.fillStyle = '#4A2F2D';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x - 4, groundY + 6);
+  ctx.lineTo(x + 8, groundY - 10);
+  ctx.lineTo(x + width - 8, groundY - 10);
+  ctx.lineTo(x + width + 4, groundY + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing molten pool slit inside vent
+  ctx.fillStyle = geyser.phase === 'cooling' ? '#8C4332' : geyser.phase === 'erupting' ? '#FFF1A8' : '#FF7B29';
+  ctx.beginPath();
+  ctx.ellipse(cx, groundY - 9, width * 0.34, 4.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp mobile-readable warning cue right before eruption
+  if (geyser.phase === 'bubbling' && geyser.warnRatio > 0.52) {
+    ctx.font = '700 13px Fredoka, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 4;
+    ctx.fillStyle = '#FFE17D';
+    ctx.strokeText('! LAVA !', cx, groundY - 34 - Math.sin(time * 20) * 3);
+    ctx.fillText('! LAVA !', cx, groundY - 34 - Math.sin(time * 20) * 3);
+  }
+
+  ctx.restore();
+}
+
+export function drawRideable(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  groundY: number,
+  yOffset: number,
+  vehicle: RideableItem,
+  skin: RideableSkin,
+  time: number,
+  isDucking = false
+): void {
+  const bottomY = groundY - yOffset;
+  const bounce = Math.sin(time * 18) * 1.8;
+  const spin = time * 18;
+  const primary =
+    skin.pattern === 'rainbow'
+      ? `hsl(${(time * 140) % 360}, 92%, 62%)`
+      : skin.primary;
+  const secondary =
+    skin.pattern === 'rainbow'
+      ? `hsl(${(time * 140 + 140) % 360}, 92%, 68%)`
+      : skin.secondary;
+
+  ctx.save();
+  ctx.translate(x, bottomY + bounce);
+  if (isDucking) {
+    ctx.rotate(-0.08);
+  }
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Ground contact shadow
+  ctx.fillStyle = 'rgba(43, 27, 20, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(0, 4 - bounce + Math.min(20, yOffset * 0.2), 34, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const drawWheel = (wx: number, wy: number, r: number) => {
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.rotate(spin);
+    ctx.fillStyle = skin.wheel;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFF8EB';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.65, 0);
+    ctx.lineTo(r * 0.65, 0);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  if (vehicle.id === 'skateboard') {
+    drawWheel(-20, -7, 7.5);
+    drawWheel(20, -7, 7.5);
+    // Curved twin-kick deck
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(-36, -24);
+    ctx.quadraticCurveTo(-28, -14, -18, -14);
+    ctx.lineTo(18, -14);
+    ctx.quadraticCurveTo(28, -14, 38, -24);
+    ctx.lineTo(35, -30);
+    ctx.quadraticCurveTo(24, -22, 16, -22);
+    ctx.lineTo(-16, -22);
+    ctx.quadraticCurveTo(-24, -22, -33, -30);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Accent racing stripe
+    ctx.fillStyle = secondary;
+    ctx.fillRect(-16, -20, 32, 4.5);
+    if (skin.pattern === 'spots') {
+      ctx.fillStyle = secondary;
+      ctx.beginPath();
+      ctx.arc(-8, -18, 2.5, 0, Math.PI * 2);
+      ctx.arc(6, -18, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (vehicle.id === 'scooter') {
+    drawWheel(-22, -8, 8);
+    drawWheel(24, -8, 8);
+    // Foot deck
+    ctx.fillStyle = primary;
+    drawRoundedRect(ctx, -28, -20, 56, 9, 4.5);
+    ctx.fill();
+    ctx.stroke();
+    // Handlebar stem angled forward
+    ctx.strokeStyle = secondary;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(22, -16);
+    ctx.lineTo(14, -68);
+    ctx.stroke();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    // Top handlebar grips
+    ctx.fillStyle = primary;
+    drawRoundedRect(ctx, 2, -73, 24, 9, 4.5);
+    ctx.fill();
+    ctx.stroke();
+  } else if (vehicle.id === 'unicycle') {
+    // Giant goofy spinning wheel!
+    drawWheel(0, -19, 19);
+    // Center fork post + bouncy seat
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(0, -19);
+    ctx.lineTo(0, -45);
+    ctx.stroke();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = secondary;
+    drawRoundedRect(ctx, -18, -51, 36, 11, 5.5);
+    ctx.fill();
+    ctx.stroke();
+  } else if (vehicle.id === 'shoppingcart') {
+    // Squeaky caster wheels
+    drawWheel(-18, -6, 6.5);
+    drawWheel(18, -6, 6.5);
+    // Lower chassis bar
+    ctx.strokeStyle = secondary;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-24, -14);
+    ctx.lineTo(24, -14);
+    ctx.moveTo(-22, -14);
+    ctx.lineTo(-28, -56);
+    ctx.stroke();
+    // Handle bar grip
+    ctx.fillStyle = primary;
+    drawRoundedRect(ctx, -36, -60, 14, 7, 3);
+    ctx.fill();
+    ctx.stroke();
+    // Basket frame
+    ctx.fillStyle = skin.pattern === 'rainbow' ? 'rgba(255,94,142,0.38)' : 'rgba(255,248,235,0.45)';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-26, -42);
+    ctx.lineTo(30, -42);
+    ctx.lineTo(24, -16);
+    ctx.lineTo(-20, -16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Colored top rim & wire grid
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(-26, -42);
+    ctx.lineTo(30, -42);
+    ctx.stroke();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.8;
+    for (let gx = -10; gx <= 18; gx += 12) {
+      ctx.beginPath();
+      ctx.moveTo(gx, -42);
+      ctx.lineTo(gx - 2, -16);
+      ctx.stroke();
+    }
+  } else {
+    // Rocket Throne (hilarious porcelain turbo toilet!)
+    // Rear twin rocket exhaust flames
+    const flameLen = 18 + Math.sin(time * 32) * 6;
+    ctx.fillStyle = '#FFE17D';
+    ctx.beginPath();
+    ctx.moveTo(-28, -28);
+    ctx.lineTo(-28 - flameLen, -22);
+    ctx.lineTo(-28, -14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#FF7B29';
+    ctx.beginPath();
+    ctx.moveTo(-26, -25);
+    ctx.lineTo(-26 - flameLen * 0.65, -21);
+    ctx.lineTo(-26, -17);
+    ctx.closePath();
+    ctx.fill();
+    // Pedestal base
+    ctx.fillStyle = secondary;
+    drawRoundedRect(ctx, -18, -18, 36, 18, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Porcelain tank backrest
+    ctx.fillStyle = primary;
+    drawRoundedRect(ctx, -28, -56, 20, 42, 6);
+    ctx.fill();
+    ctx.stroke();
+    // Little flush handle lever!
+    ctx.fillStyle = '#FFD166';
+    drawRoundedRect(ctx, -34, -46, 10, 5, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    // Bowl body & cozy seat rim
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(-12, -16);
+    ctx.quadraticCurveTo(28, -14, 28, -32);
+    ctx.lineTo(-12, -32);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = secondary;
+    drawRoundedRect(ctx, -16, -37, 46, 8, 4);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Subtle neon glow dots / frost shine for upgraded rideable cosmetics
+  if (skin.pattern === 'neon' || skin.pattern === 'gold' || skin.pattern === 'frost') {
+    ctx.fillStyle = skin.spark;
+    ctx.beginPath();
+    ctx.arc(-22, -26 + Math.sin(time * 12) * 3, 3.2, 0, Math.PI * 2);
+    ctx.arc(24, -22 + Math.cos(time * 12) * 3, 2.6, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();

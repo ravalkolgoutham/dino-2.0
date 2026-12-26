@@ -1,0 +1,333 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net: block everything unless explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(val) {
+      return val is string && val.size() >= 1 && val.size() <= 32 && val.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list &&
+        arr.size() <= maxLen &&
+        (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 40));
+    }
+
+    function isValidStatsMap(m) {
+      return m is map &&
+        m.keys().hasOnly([
+          'runsCompleted',
+          'bestRunScore',
+          'totalObstaclesDodged',
+          'totalAmberCollected',
+          'totalFruitsCollected',
+          'totalShieldSmashes',
+          'totalPowerupsUsed',
+          'totalJumps',
+          'totalDucks',
+          'totalMagnetAmber',
+          'totalRocketDashes',
+          'totalSlowMos'
+        ]) &&
+        (!('runsCompleted' in m) || (m.runsCompleted is int && m.runsCompleted >= 0 && m.runsCompleted <= 1000000)) &&
+        (!('bestRunScore' in m) || (m.bestRunScore is int && m.bestRunScore >= 0 && m.bestRunScore <= 10000000)) &&
+        (!('totalObstaclesDodged' in m) || (m.totalObstaclesDodged is int && m.totalObstaclesDodged >= 0 && m.totalObstaclesDodged <= 10000000)) &&
+        (!('totalAmberCollected' in m) || (m.totalAmberCollected is int && m.totalAmberCollected >= 0 && m.totalAmberCollected <= 10000000)) &&
+        (!('totalFruitsCollected' in m) || (m.totalFruitsCollected is int && m.totalFruitsCollected >= 0 && m.totalFruitsCollected <= 1000000)) &&
+        (!('totalShieldSmashes' in m) || (m.totalShieldSmashes is int && m.totalShieldSmashes >= 0 && m.totalShieldSmashes <= 1000000)) &&
+        (!('totalPowerupsUsed' in m) || (m.totalPowerupsUsed is int && m.totalPowerupsUsed >= 0 && m.totalPowerupsUsed <= 1000000)) &&
+        (!('totalJumps' in m) || (m.totalJumps is int && m.totalJumps >= 0 && m.totalJumps <= 10000000)) &&
+        (!('totalDucks' in m) || (m.totalDucks is int && m.totalDucks >= 0 && m.totalDucks <= 10000000)) &&
+        (!('totalMagnetAmber' in m) || (m.totalMagnetAmber is int && m.totalMagnetAmber >= 0 && m.totalMagnetAmber <= 10000000)) &&
+        (!('totalRocketDashes' in m) || (m.totalRocketDashes is int && m.totalRocketDashes >= 0 && m.totalRocketDashes <= 1000000)) &&
+        (!('totalSlowMos' in m) || (m.totalSlowMos is int && m.totalSlowMos >= 0 && m.totalSlowMos <= 1000000));
+    }
+
+    function isValidPlayerProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'bestScore',
+          'pointsBank',
+          'amberBank',
+          'selectedOutfit',
+          'selectedDino',
+          'unlockedOutfits',
+          'unlockedDinos',
+          'muted',
+          'lifetimeStats',
+          'claimedAchievements',
+          'dailyDate',
+          'dailyStats',
+          'claimedDailyQuests',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'bestScore',
+          'pointsBank',
+          'amberBank',
+          'selectedOutfit',
+          'selectedDino',
+          'unlockedOutfits',
+          'unlockedDinos',
+          'unlockedVehicles',
+          'selectedVehicle',
+          'unlockedVehicleSkins',
+          'selectedVehicleSkin',
+          'muted',
+          'lifetimeStats',
+          'claimedAchievements',
+          'dailyDate',
+          'dailyStats',
+          'claimedDailyQuests',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 10000000 &&
+        data.pointsBank is int && data.pointsBank >= 0 && data.pointsBank <= 10000000 &&
+        data.amberBank is int && data.amberBank >= 0 && data.amberBank <= 1000000 &&
+        isValidSlug(data.selectedOutfit) &&
+        isValidSlug(data.selectedDino) &&
+        isBoundedStringList(data.unlockedOutfits, 40) &&
+        isBoundedStringList(data.unlockedDinos, 40) &&
+        (!('unlockedVehicles' in data) || isBoundedStringList(data.unlockedVehicles, 25)) &&
+        (!('selectedVehicle' in data) || isValidSlug(data.selectedVehicle)) &&
+        (!('unlockedVehicleSkins' in data) || isBoundedStringList(data.unlockedVehicleSkins, 25)) &&
+        (!('selectedVehicleSkin' in data) || isValidSlug(data.selectedVehicleSkin)) &&
+        data.muted is bool &&
+        isValidStatsMap(data.lifetimeStats) &&
+        isBoundedStringList(data.claimedAchievements, 30) &&
+        isValidDateKey(data.dailyDate) &&
+        isValidStatsMap(data.dailyStats) &&
+        isBoundedStringList(data.claimedDailyQuests, 10) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Strictly isolated per-user private game profile (no email stored, no cross-user reads or listing)
+    match /users/{userId}/gameState/{profileId} {
+      allow get: if isValidId(userId) && profileId == 'profile' && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+        profileId == 'profile' &&
+        isOwner(userId) &&
+        isValidPlayerProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        profileId == 'profile' &&
+        isOwner(userId) &&
+        isValidPlayerProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'bestScore',
+          'pointsBank',
+          'amberBank',
+          'selectedOutfit',
+          'selectedDino',
+          'unlockedOutfits',
+          'unlockedDinos',
+          'unlockedVehicles',
+          'selectedVehicle',
+          'unlockedVehicleSkins',
+          'selectedVehicleSkin',
+          'muted',
+          'lifetimeStats',
+          'claimedAchievements',
+          'dailyDate',
+          'dailyStats',
+          'claimedDailyQuests',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && profileId == 'profile' && isOwner(userId);
+    }
+
+    // Create-once global milestone trophy: strictly ONE winner can ever claim christmasFirst.
+    // No email or PII is ever stored here; only opaque UID, sanitized display nickname, score >= 10000, and server time.
+    match /globalRecords/{recordId} {
+      allow get: if recordId == 'christmasFirst' && isVerifiedUser();
+      allow list: if false;
+
+      allow create: if recordId == 'christmasFirst' &&
+        isVerifiedUser() &&
+        incoming().keys().hasAll(['ownerId', 'winnerName', 'score', 'claimedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'winnerName', 'score', 'claimedAt']) &&
+        incoming().ownerId is string &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().winnerName is string &&
+        incoming().winnerName.size() >= 1 &&
+        incoming().winnerName.size() <= 60 &&
+        incoming().score is int &&
+        incoming().score >= 10000 &&
+        incoming().score <= 10000000 &&
+        incoming().claimedAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    function isValidDailyEntry(data, dateKey, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dateKey',
+          'displayName',
+          'score',
+          'selectedOutfit',
+          'selectedDino',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'dateKey',
+          'displayName',
+          'score',
+          'selectedOutfit',
+          'selectedDino',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.dateKey is string &&
+        data.dateKey == dateKey &&
+        isValidDateKey(data.dateKey) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.score is int && data.score >= 0 && data.score <= 10000000 &&
+        isValidSlug(data.selectedOutfit) &&
+        isValidSlug(data.selectedDino) &&
+        data.updatedAt is timestamp;
+    }
+
+    // Live Daily Canyon global leaderboard (one doc per player per YYYY-MM-DD, no email or PII stored).
+    // Verified users can view today's rankings; only the owner can create/improve their own entry.
+    match /dailyLeaderboards/{dateKey}/entries/{userId} {
+      allow get: if isValidDateKey(dateKey) && isValidId(userId) && isVerifiedUser();
+      allow list: if isValidDateKey(dateKey) && isVerifiedUser() && resource.data.dateKey == dateKey;
+
+      allow create: if isValidDateKey(dateKey) &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidDailyEntry(incoming(), dateKey, userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidDateKey(dateKey) &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidDailyEntry(incoming(), dateKey, userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().score > existing().score &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'score',
+          'selectedOutfit',
+          'selectedDino',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidDateKey(dateKey) && isValidId(userId) && isOwner(userId);
+    }
+
+    function isValidAllTimeEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'displayName',
+          'score',
+          'selectedOutfit',
+          'selectedDino',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'displayName',
+          'score',
+          'selectedOutfit',
+          'selectedDino',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        isValidId(data.ownerId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+        data.score is int && data.score >= 0 && data.score <= 10000000 &&
+        isValidSlug(data.selectedOutfit) &&
+        isValidSlug(data.selectedDino) &&
+        data.updatedAt is timestamp;
+    }
+
+    // All-time global leaderboard (one doc per verified player UID, no email or PII stored).
+    // Verified users can view the top scores; only the owner can create/improve their own entry.
+    match /allTimeLeaderboard/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.score >= 0;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidAllTimeEntry(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidAllTimeEntry(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().score > existing().score &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'score',
+          'selectedOutfit',
+          'selectedDino',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+  }
+}

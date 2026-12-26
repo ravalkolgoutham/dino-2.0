@@ -4,12 +4,24 @@ export type OutfitAccessory =
   | 'goggles'
   | 'leaf'
   | 'crown'
-  | 'bandana';
+  | 'bandana'
+  | 'ninja'
+  | 'diver'
+  | 'dinohat'
+  | 'wizardhat'
+  | 'santahat'
+  | 'cowboyhat'
+  | 'chefhat'
+  | 'spacehelmet'
+  | 'piratehat';
 
 export interface RunnerOutfit {
   id: string;
   name: string;
   cost: number;
+  amberCost: number;
+  exclusive?: 'christmasFirst' | 'milestone';
+  milestoneScore?: number;
   tunic: string;
   vest: string;
   shorts: string;
@@ -21,12 +33,24 @@ export interface RunnerOutfit {
   accessory: OutfitAccessory;
 }
 
-export type DinoPattern = 'stripes' | 'spots' | 'cracks' | 'chevron' | 'scales' | 'stars';
+export type DinoPattern =
+  | 'stripes'
+  | 'spots'
+  | 'cracks'
+  | 'chevron'
+  | 'scales'
+  | 'stars'
+  | 'candystripes'
+  | 'flames'
+  | 'polka';
 
 export interface DinoSkin {
   id: string;
   name: string;
   cost: number;
+  amberCost: number;
+  exclusive?: 'christmasFirst' | 'milestone';
+  milestoneScore?: number;
   body: string;
   bodyDark: string;
   belly: string;
@@ -41,6 +65,7 @@ export const RUNNER_OUTFITS: readonly RunnerOutfit[] = [
     id: 'scout',
     name: 'Canyon Scout',
     cost: 0,
+    amberCost: 0,
     tunic: '#2A9D8F',
     vest: '#F8EDDC',
     shorts: '#5A3A28',
@@ -55,6 +80,7 @@ export const RUNNER_OUTFITS: readonly RunnerOutfit[] = [
     id: 'berry',
     name: 'Berry Sprint',
     cost: 200,
+    amberCost: 6,
     tunic: '#C84B78',
     vest: '#FFF0B8',
     shorts: '#3E2F5B',
@@ -69,6 +95,7 @@ export const RUNNER_OUTFITS: readonly RunnerOutfit[] = [
     id: 'mango',
     name: 'Mango Blaze',
     cost: 400,
+    amberCost: 10,
     tunic: '#F48C2E',
     vest: '#FFF6E5',
     shorts: '#2C4A70',
@@ -83,6 +110,7 @@ export const RUNNER_OUTFITS: readonly RunnerOutfit[] = [
     id: 'moss',
     name: 'Moss Ranger',
     cost: 650,
+    amberCost: 15,
     tunic: '#3D8C56',
     vest: '#E9C46A',
     shorts: '#4A3928',
@@ -97,6 +125,7 @@ export const RUNNER_OUTFITS: readonly RunnerOutfit[] = [
     id: 'cobalt',
     name: 'Cobalt Comet',
     cost: 950,
+    amberCost: 22,
     tunic: '#2E62A8',
     vest: '#DCEBFA',
     shorts: '#24344D',
@@ -111,6 +140,7 @@ export const RUNNER_OUTFITS: readonly RunnerOutfit[] = [
     id: 'royal',
     name: 'Royal Fossil',
     cost: 1300,
+    amberCost: 30,
     tunic: '#6C4287',
     vest: '#F4C95D',
     shorts: '#3B2847',
@@ -121,6 +151,176 @@ export const RUNNER_OUTFITS: readonly RunnerOutfit[] = [
     hair: '#3A1F18',
     accessory: 'crown',
   },
+  {
+    id: 'ninja',
+    name: 'Solar Ninja',
+    cost: 1600,
+    amberCost: 35,
+    tunic: '#2E2B3D',
+    vest: '#D94E3B',
+    shorts: '#1F1D29',
+    accent: '#FFD166',
+    accentDark: '#C9961D',
+    shoe: '#D94E3B',
+    skin: '#F0B68A',
+    hair: '#1F1A24',
+    accessory: 'ninja',
+  },
+  {
+    id: 'diver',
+    name: 'Ocean Diver',
+    cost: 1900,
+    amberCost: 42,
+    tunic: '#1B8DA6',
+    vest: '#FF9E44',
+    shorts: '#1A4E63',
+    accent: '#F2E9D5',
+    accentDark: '#C49F68',
+    shoe: '#E85D3F',
+    skin: '#D69467',
+    hair: '#3A2318',
+    accessory: 'diver',
+  },
+  {
+    id: 'tamer',
+    name: 'Dino Tamer',
+    cost: 2300,
+    amberCost: 52,
+    tunic: '#D48A3B',
+    vest: '#FFF0C9',
+    shorts: '#4E3826',
+    accent: '#2E936C',
+    accentDark: '#1E6147',
+    shoe: '#6E4226',
+    skin: '#F2BA8F',
+    hair: '#4A2C1D',
+    accessory: 'dinohat',
+  },
+  {
+    id: 'wizard',
+    name: 'Starlight Wiz',
+    cost: 2800,
+    amberCost: 65,
+    tunic: '#3D3B8E',
+    vest: '#56D6E8',
+    shorts: '#252354',
+    accent: '#FFD166',
+    accentDark: '#C4921D',
+    shoe: '#FFD166',
+    skin: '#E09B6B',
+    hair: '#F8EDDC',
+    accessory: 'wizardhat',
+  },
+  {
+    id: 'northstar',
+    name: 'North Pole Legend',
+    cost: 0,
+    amberCost: 0,
+    exclusive: 'christmasFirst',
+    tunic: '#C92A2A',
+    vest: '#FFFFFF',
+    shorts: '#244A3C',
+    accent: '#FFD166',
+    accentDark: '#B8860B',
+    shoe: '#2B1B14',
+    skin: '#F5C6A5',
+    hair: '#FFF8EB',
+    accessory: 'santahat',
+  },
+  {
+    id: 'canyon_ace',
+    name: 'Golden Pioneer',
+    cost: 0,
+    amberCost: 0,
+    exclusive: 'milestone',
+    milestoneScore: 500,
+    tunic: '#E5A323',
+    vest: '#FFF8E1',
+    shorts: '#52341F',
+    accent: '#23A89C',
+    accentDark: '#146E66',
+    shoe: '#C94436',
+    skin: '#F3C096',
+    hair: '#422518',
+    accessory: 'crown',
+  },
+  {
+    id: 'nebula',
+    name: 'Eclipse Nomad',
+    cost: 0,
+    amberCost: 0,
+    exclusive: 'milestone',
+    milestoneScore: 3000,
+    tunic: '#2D1E5F',
+    vest: '#48E5C2',
+    shorts: '#1B1436',
+    accent: '#FFD166',
+    accentDark: '#B8860B',
+    shoe: '#FF5E8E',
+    skin: '#E6AF85',
+    hair: '#F7F1FF',
+    accessory: 'wizardhat',
+  },
+  {
+    id: 'cowboy',
+    name: 'Canyon Cowboy',
+    cost: 800,
+    amberCost: 18,
+    tunic: '#B85A33',
+    vest: '#E9C46A',
+    shorts: '#3E4C5E',
+    accent: '#FFD166',
+    accentDark: '#A67214',
+    shoe: '#5C3317',
+    skin: '#EBB082',
+    hair: '#4A2C1D',
+    accessory: 'cowboyhat',
+  },
+  {
+    id: 'chef',
+    name: 'Fossil Chef',
+    cost: 1150,
+    amberCost: 26,
+    tunic: '#FFFFFF',
+    vest: '#E85D3F',
+    shorts: '#2D3436',
+    accent: '#E85D3F',
+    accentDark: '#A6331F',
+    shoe: '#3D3D3D',
+    skin: '#F3C197',
+    hair: '#5A3825',
+    accessory: 'chefhat',
+  },
+  {
+    id: 'astro',
+    name: 'Crater Astro',
+    cost: 2100,
+    amberCost: 48,
+    tunic: '#EDF2F7',
+    vest: '#2B6CB0',
+    shorts: '#4A5568',
+    accent: '#FF7B29',
+    accentDark: '#C44D10',
+    shoe: '#E85D3F',
+    skin: '#D69467',
+    hair: '#241812',
+    accessory: 'spacehelmet',
+  },
+  {
+    id: 'pirate',
+    name: 'Bonebeard',
+    cost: 2550,
+    amberCost: 58,
+    tunic: '#1E3A5F',
+    vest: '#C92A2A',
+    shorts: '#3A2E2A',
+    accent: '#FFD166',
+    accentDark: '#B8860B',
+    shoe: '#2B1B14',
+    skin: '#C88455',
+    hair: '#1E1410',
+    accessory: 'piratehat',
+  },
 ] as const;
 
 export const DINO_SKINS: readonly DinoSkin[] = [
@@ -128,6 +328,7 @@ export const DINO_SKINS: readonly DinoSkin[] = [
     id: 'jungle',
     name: 'Jungle Rex',
     cost: 0,
+    amberCost: 0,
     body: '#1E7E6C',
     bodyDark: '#13594C',
     belly: '#F4CE6A',
@@ -140,6 +341,7 @@ export const DINO_SKINS: readonly DinoSkin[] = [
     id: 'volcano',
     name: 'Volcano Rex',
     cost: 250,
+    amberCost: 8,
     body: '#C94436',
     bodyDark: '#8F291E',
     belly: '#F8DCB4',
@@ -152,6 +354,7 @@ export const DINO_SKINS: readonly DinoSkin[] = [
     id: 'sunburst',
     name: 'Sunburst Rex',
     cost: 500,
+    amberCost: 12,
     body: '#E8A52B',
     bodyDark: '#B87B12',
     belly: '#FFF2C9',
@@ -164,6 +367,7 @@ export const DINO_SKINS: readonly DinoSkin[] = [
     id: 'berry',
     name: 'Berry Rex',
     cost: 750,
+    amberCost: 18,
     body: '#7A4988',
     bodyDark: '#512B5C',
     belly: '#C7EFE3',
@@ -176,6 +380,7 @@ export const DINO_SKINS: readonly DinoSkin[] = [
     id: 'glacier',
     name: 'Glacier Rex',
     cost: 1050,
+    amberCost: 24,
     body: '#48A1B5',
     bodyDark: '#2C7282',
     belly: '#F2FAFC',
@@ -188,6 +393,7 @@ export const DINO_SKINS: readonly DinoSkin[] = [
     id: 'midnight',
     name: 'Midnight Rex',
     cost: 1400,
+    amberCost: 32,
     body: '#323E66',
     bodyDark: '#1E2745',
     belly: '#F2C14E',
@@ -195,6 +401,282 @@ export const DINO_SKINS: readonly DinoSkin[] = [
     patternColor: '#6E7FB8',
     eyeIris: '#FFF5B8',
     pattern: 'stars',
+  },
+  {
+    id: 'bubblegum',
+    name: 'Bubblegum Rex',
+    cost: 1750,
+    amberCost: 40,
+    body: '#E56B9A',
+    bodyDark: '#B54270',
+    belly: '#FFF2E1',
+    crest: '#4FD1C5',
+    patternColor: '#FFA8C8',
+    eyeIris: '#FFFFFF',
+    pattern: 'spots',
+  },
+  {
+    id: 'goldfossil',
+    name: 'Golden Rex',
+    cost: 2200,
+    amberCost: 52,
+    body: '#D4A024',
+    bodyDark: '#966E0E',
+    belly: '#FFF7E0',
+    crest: '#2A9D8F',
+    patternColor: '#FFE58A',
+    eyeIris: '#FFF9EB',
+    pattern: 'cracks',
+  },
+  {
+    id: 'cyber',
+    name: 'Neon Canyon',
+    cost: 2700,
+    amberCost: 62,
+    body: '#227C8F',
+    bodyDark: '#144D59',
+    belly: '#FDE68A',
+    crest: '#FF4F8B',
+    patternColor: '#56E0F5',
+    eyeIris: '#FFFFFF',
+    pattern: 'chevron',
+  },
+  {
+    id: 'frostrex',
+    name: 'Jingle Frost Rex',
+    cost: 0,
+    amberCost: 0,
+    exclusive: 'christmasFirst',
+    body: '#1B7A4B',
+    bodyDark: '#125433',
+    belly: '#FFFDF7',
+    crest: '#D92B2B',
+    patternColor: '#FFFFFF',
+    eyeIris: '#FFF8D6',
+    pattern: 'candystripes',
+  },
+  {
+    id: 'obsidian',
+    name: 'Obsidian Rex',
+    cost: 0,
+    amberCost: 0,
+    exclusive: 'milestone',
+    milestoneScore: 1500,
+    body: '#2C2338',
+    bodyDark: '#181221',
+    belly: '#F4A236',
+    crest: '#FF5E3A',
+    patternColor: '#FFD166',
+    eyeIris: '#7EF9FF',
+    pattern: 'cracks',
+  },
+  {
+    id: 'prismatic',
+    name: 'Aurora Rex',
+    cost: 0,
+    amberCost: 0,
+    exclusive: 'milestone',
+    milestoneScore: 5000,
+    body: '#1FA69C',
+    bodyDark: '#126973',
+    belly: '#FFF2C6',
+    crest: '#E04F9E',
+    patternColor: '#90F1EF',
+    eyeIris: '#FFFFFF',
+    pattern: 'stars',
+  },
+  {
+    id: 'magma',
+    name: 'Magma Surge',
+    cost: 900,
+    amberCost: 20,
+    body: '#A82E1E',
+    bodyDark: '#6B1A10',
+    belly: '#FFCA6B',
+    crest: '#FF7B29',
+    patternColor: '#FFE17D',
+    eyeIris: '#FFF9D6',
+    pattern: 'flames',
+  },
+  {
+    id: 'pastel',
+    name: 'Confetti Rex',
+    cost: 1250,
+    amberCost: 28,
+    body: '#58BFA8',
+    bodyDark: '#358C79',
+    belly: '#FFF6E8',
+    crest: '#FF6B9D',
+    patternColor: '#FFD166',
+    eyeIris: '#FFFFFF',
+    pattern: 'polka',
+  },
+  {
+    id: 'tuxedo',
+    name: 'Fancy Rex',
+    cost: 1950,
+    amberCost: 44,
+    body: '#2C303A',
+    bodyDark: '#171A21',
+    belly: '#FFFFFF',
+    crest: '#D92B2B',
+    patternColor: '#FFD166',
+    eyeIris: '#FFF8D6',
+    pattern: 'chevron',
+  },
+  {
+    id: 'cosmic',
+    name: 'Comet Rex',
+    cost: 3000,
+    amberCost: 68,
+    body: '#4B2E83',
+    bodyDark: '#2C1852',
+    belly: '#80F2E4',
+    crest: '#FF6B9D',
+    patternColor: '#FFF3B0',
+    eyeIris: '#FFFFFF',
+    pattern: 'stars',
+  },
+] as const;
+
+export type RideableKind =
+  | 'skateboard'
+  | 'scooter'
+  | 'unicycle'
+  | 'shoppingcart'
+  | 'toilet';
+
+export interface RideableItem {
+  id: RideableKind;
+  name: string;
+  tagline: string;
+  cost: number;
+  amberCost: number;
+  /** Offset in world units lifting the runner's boots onto the deck/seat. */
+  riderOffsetY: number;
+}
+
+export interface RideableSkin {
+  id: string;
+  name: string;
+  cost: number;
+  amberCost: number;
+  primary: string;
+  secondary: string;
+  wheel: string;
+  spark: string;
+  pattern: 'solid' | 'neon' | 'spots' | 'frost' | 'gold' | 'rainbow';
+}
+
+export const RIDEABLE_ITEMS: readonly RideableItem[] = [
+  {
+    id: 'skateboard',
+    name: 'Rad Skateboard',
+    tagline: 'Carve the canyon!',
+    cost: 0,
+    amberCost: 0,
+    riderOffsetY: 22,
+  },
+  {
+    id: 'scooter',
+    name: 'Turbo Scooter',
+    tagline: 'Kick & zoom!',
+    cost: 550,
+    amberCost: 14,
+    riderOffsetY: 20,
+  },
+  {
+    id: 'unicycle',
+    name: 'Goofy Unicycle',
+    tagline: 'Wobbly circus speed!',
+    cost: 1050,
+    amberCost: 24,
+    riderOffsetY: 44,
+  },
+  {
+    id: 'shoppingcart',
+    name: 'Canyon Cart',
+    tagline: 'Aisle 7 express!',
+    cost: 1650,
+    amberCost: 38,
+    riderOffsetY: 36,
+  },
+  {
+    id: 'toilet',
+    name: 'Rocket Throne',
+    tagline: 'Flush-powered turbo!',
+    cost: 2400,
+    amberCost: 55,
+    riderOffsetY: 36,
+  },
+] as const;
+
+export const RIDEABLE_SKINS: readonly RideableSkin[] = [
+  {
+    id: 'classic',
+    name: 'Sunset Classic',
+    cost: 0,
+    amberCost: 0,
+    primary: '#E85D3F',
+    secondary: '#FFF3DB',
+    wheel: '#2A9D8F',
+    spark: '#FFD166',
+    pattern: 'solid',
+  },
+  {
+    id: 'radneon',
+    name: 'Arcade Neon',
+    cost: 350,
+    amberCost: 8,
+    primary: '#1E293B',
+    secondary: '#38BDF8',
+    wheel: '#FF4F8B',
+    spark: '#56E0F5',
+    pattern: 'neon',
+  },
+  {
+    id: 'cheetah',
+    name: 'Safari Wild',
+    cost: 700,
+    amberCost: 16,
+    primary: '#F4A236',
+    secondary: '#5A3214',
+    wheel: '#2E7D4F',
+    spark: '#FFE17D',
+    pattern: 'spots',
+  },
+  {
+    id: 'glacierpop',
+    name: 'Frost Pop',
+    cost: 1100,
+    amberCost: 25,
+    primary: '#7CE8FF',
+    secondary: '#FFFFFF',
+    wheel: '#2B6CB0',
+    spark: '#E0FBFF',
+    pattern: 'frost',
+  },
+  {
+    id: 'goldchrome',
+    name: 'Solid Gold',
+    cost: 1850,
+    amberCost: 42,
+    primary: '#F4C95D',
+    secondary: '#B87B12',
+    wheel: '#D92B2B',
+    spark: '#FFF3B0',
+    pattern: 'gold',
+  },
+  {
+    id: 'rainbow',
+    name: 'Rainbow Fizz',
+    cost: 2600,
+    amberCost: 60,
+    primary: '#FF5E8E',
+    secondary: '#68D391',
+    wheel: '#FFD166',
+    spark: '#56E0F5',
+    pattern: 'rainbow',
   },
 ] as const;
 
@@ -204,4 +686,12 @@ export function getOutfitById(id: string): RunnerOutfit {
 
 export function getDinoSkinById(id: string): DinoSkin {
   return DINO_SKINS.find((d) => d.id === id) ?? DINO_SKINS[0];
+}
+
+export function getRideableById(id: string): RideableItem {
+  return RIDEABLE_ITEMS.find((v) => v.id === id) ?? RIDEABLE_ITEMS[0];
+}
+
+export function getRideableSkinById(id: string): RideableSkin {
+  return RIDEABLE_SKINS.find((s) => s.id === id) ?? RIDEABLE_SKINS[0];
 }

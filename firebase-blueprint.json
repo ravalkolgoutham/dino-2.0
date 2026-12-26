@@ -1,0 +1,307 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "Player Profile",
+      "description": "Private game progress, unlocked avatars/skins, quest progress, and lifetime achievements belonging to a single authenticated player.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player owning this profile.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Short non-sensitive display nickname shown in the player's own account badge.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest run score achieved."
+        },
+        "pointsBank": {
+          "type": "integer",
+          "description": "Spendable points earned from runs, quests, and achievements."
+        },
+        "amberBank": {
+          "type": "integer",
+          "description": "Spendable amber gems earned from runs, quests, and achievements."
+        },
+        "selectedOutfit": {
+          "type": "string",
+          "description": "ID of currently equipped runner avatar.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "selectedDino": {
+          "type": "string",
+          "description": "ID of currently equipped dinosaur skin.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "unlockedOutfits": {
+          "type": "array",
+          "description": "Bounded list of unlocked runner avatar IDs."
+        },
+        "unlockedDinos": {
+          "type": "array",
+          "description": "Bounded list of unlocked dinosaur skin IDs."
+        },
+        "unlockedVehicles": {
+          "type": "array",
+          "description": "Optional bounded list of unlocked goofy rideable item IDs."
+        },
+        "selectedVehicle": {
+          "type": "string",
+          "description": "Optional ID of currently equipped rideable item.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "unlockedVehicleSkins": {
+          "type": "array",
+          "description": "Optional bounded list of unlocked rideable paint/skin IDs."
+        },
+        "selectedVehicleSkin": {
+          "type": "string",
+          "description": "Optional ID of currently equipped rideable paint/skin.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "muted": {
+          "type": "boolean",
+          "description": "Sound effects mute toggle."
+        },
+        "lifetimeStats": {
+          "type": "object",
+          "description": "Aggregated counters driving lifetime achievements."
+        },
+        "claimedAchievements": {
+          "type": "array",
+          "description": "IDs of claimed lifetime achievements."
+        },
+        "dailyDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD key identifying active daily quests.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dailyStats": {
+          "type": "object",
+          "description": "Counters tracking today's daily quest progress."
+        },
+        "claimedDailyQuests": {
+          "type": "array",
+          "description": "IDs of daily quests claimed today."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest progress save."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "bestScore",
+        "pointsBank",
+        "amberBank",
+        "selectedOutfit",
+        "selectedDino",
+        "unlockedOutfits",
+        "unlockedDinos",
+        "muted",
+        "lifetimeStats",
+        "claimedAchievements",
+        "dailyDate",
+        "dailyStats",
+        "claimedDailyQuests",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GlobalChristmasRecord": {
+      "title": "Global Christmas First Record",
+      "description": "Immutable create-once global milestone trophy awarded to the very first verified player to reach score 10,000.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player who first reached 10,000.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "winnerName": {
+          "type": "string",
+          "description": "Sanitized display nickname of the champion.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "score": {
+          "type": "integer",
+          "description": "Winning run score (minimum 10,000)."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the trophy was claimed."
+        }
+      },
+      "required": [
+        "ownerId",
+        "winnerName",
+        "score",
+        "claimedAt"
+      ]
+    },
+    "DailyLeaderboardEntry": {
+      "title": "Daily Canyon Leaderboard Entry",
+      "description": "Public per-day best score entry for the shared Daily Canyon layout. Stores only opaque UID, sanitized nickname, score, cosmetic slugs, date key, and server timestamp (no email or PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player owning this daily entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "YYYY-MM-DD key matching the parent daily leaderboard collection.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Sanitized public nickname shown on the Daily Canyon leaderboard.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "score": {
+          "type": "integer",
+          "description": "Player's highest score on this day's Daily Canyon run."
+        },
+        "selectedOutfit": {
+          "type": "string",
+          "description": "ID of runner avatar worn on the record run.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "selectedDino": {
+          "type": "string",
+          "description": "ID of dinosaur skin active on the record run.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this daily best score was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dateKey",
+        "displayName",
+        "score",
+        "selectedOutfit",
+        "selectedDino",
+        "updatedAt"
+      ]
+    },
+    "AllTimeLeaderboardEntry": {
+      "title": "All-Time Global Leaderboard Entry",
+      "description": "Public all-time best score entry for a verified player across any Canyon Dash run. Stores only opaque UID, sanitized nickname, score, cosmetic slugs, and server timestamp (no email or PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player owning this all-time entry.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Sanitized public nickname shown on the All-Time leaderboard.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "score": {
+          "type": "integer",
+          "description": "Player's highest all-time run score."
+        },
+        "selectedOutfit": {
+          "type": "string",
+          "description": "ID of runner avatar worn on the record run.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "selectedDino": {
+          "type": "string",
+          "description": "ID of dinosaur skin active on the record run.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this all-time best score was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "score",
+        "selectedOutfit",
+        "selectedDino",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/gameState/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Strictly private per-user game state document (only 'profile'). Accessible exclusively by the verified owner matching userId."
+    },
+    "/globalRecords/{recordId}": {
+      "schema": {
+        "$ref": "#/entities/GlobalChristmasRecord"
+      },
+      "description": "Create-once global milestone record (only 'christmasFirst'). Readable by verified signed-in users; cannot be updated or deleted."
+    },
+    "/dailyLeaderboards/{dateKey}/entries/{userId}": {
+      "schema": {
+        "$ref": "#/entities/DailyLeaderboardEntry"
+      },
+      "description": "Shared per-day leaderboard entries keyed by YYYY-MM-DD and player UID. Readable by verified signed-in users; writable exclusively by the verified owner with strictly improving scores."
+    },
+    "/allTimeLeaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AllTimeLeaderboardEntry"
+      },
+      "description": "Shared all-time global leaderboard entries keyed by player UID. Readable by verified signed-in users; writable exclusively by the verified owner with strictly improving scores."
+    }
+  }
+}

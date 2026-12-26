@@ -1,3 +1,6 @@
+import type { BiomeHazard } from './hazards';
+import type { GhostRun, GhostSample, RouteSegment, Shockwave } from './mechanics';
+
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type ObstacleKind = 'cactus' | 'rock' | 'fossil' | 'log' | 'pterodactyl' | 'vine';
@@ -29,6 +32,8 @@ export interface DinoState {
   strideCycle: number;
   jawOpen: number;
   roarTimer: number;
+  stumbleTimer: number;
+  biteTimer: number;
 }
 
 export interface Obstacle {
@@ -45,7 +50,15 @@ export interface Obstacle {
   animOffset: number;
 }
 
-export type CollectibleKind = 'amber' | 'fruit' | 'shield';
+export type CollectibleKind =
+  | 'amber'
+  | 'fruit'
+  | 'shield'
+  | 'magnet'
+  | 'rocket'
+  | 'heart'
+  | 'clock'
+  | 'fossil';
 
 export interface Collectible {
   id: number;
@@ -77,7 +90,12 @@ export interface Particle {
   maxLife: number;
   color: string;
   gravity: number;
-  shape: 'circle' | 'diamond' | 'dust';
+  shape: 'circle' | 'diamond' | 'dust' | 'star' | 'ring' | 'spark';
+  rot?: number;
+  vrot?: number;
+  scaleEnd?: number;
+  drag?: number;
+  outline?: boolean;
 }
 
 export interface FloatingPop {
@@ -99,11 +117,23 @@ export interface SoundEvent {
     | 'pickup'
     | 'fruit'
     | 'shield'
+    | 'magnet'
+    | 'rocket'
+    | 'heart'
+    | 'clock'
     | 'shieldSmash'
     | 'milestone'
     | 'stumble'
+    | 'roar'
+    | 'nearMiss'
+    | 'fossil'
+    | 'rideStart'
     | 'countdown'
     | 'go'
+    | 'geyser'
+    | 'iceSlide'
+    | 'rideVehicle'
+    | 'vehicleWipeout'
     | 'gameover';
   pitchScale?: number;
 }
@@ -113,6 +143,7 @@ export interface InputState {
   duckHeld: boolean;
   jumpJustPressed: boolean;
   duckJustPressed: boolean;
+  vehicleTrigger?: boolean;
 }
 
 export interface GameConfig {
@@ -135,6 +166,12 @@ export interface GameConfig {
   invulnDuration: number;
   shieldDuration: number;
   multiplierDuration: number;
+  magnetDuration: number;
+  rocketDuration: number;
+  slowMoDuration: number;
+  rideDuration: number;
+  vehicleDuration: number;
+  vehicleCooldown: number;
   countdownDuration: number;
   jumpBufferDuration: number;
   coyoteDuration: number;
@@ -159,9 +196,15 @@ export const GAME_CONFIG: GameConfig = {
   invulnDuration: 1.45,
   shieldDuration: 6.0,
   multiplierDuration: 7.0,
+  magnetDuration: 7.5,
+  rocketDuration: 4.5,
+  slowMoDuration: 5.5,
+  rideDuration: 5.0,
+  vehicleDuration: 4.5,
+  vehicleCooldown: 12.0,
   countdownDuration: 1.85,
-  jumpBufferDuration: 0.13,
-  coyoteDuration: 0.08,
+  jumpBufferDuration: 0.16,
+  coyoteDuration: 0.11,
 };
 
 export interface GameState {
@@ -180,15 +223,42 @@ export interface GameState {
   amberCollected: number;
   fruitsCollected: number;
   shieldsCollected: number;
+  magnetsCollected: number;
+  rocketsCollected: number;
+  heartsCollected: number;
+  slowMosCollected: number;
+  shieldSmashes: number;
+  jumpsCount: number;
+  ducksCount: number;
+  magnetAmberCount: number;
   scoreMultiplier: number;
   multiplierTimer: number;
   shieldTimer: number;
+  magnetTimer: number;
+  rocketTimer: number;
+  slowMoTimer: number;
+  rageMeter: number;
+  boostCharge: number;
+  nearMissCount: number;
+  nearMissBoostTimer: number;
+  fossilCount: number;
+  totalFossilsCollected: number;
+  rideTimer: number;
+  vehicleTimer: number;
+  vehicleCooldown: number;
+  inTunnel: boolean;
+  onIce: boolean;
+  iceSlideTimer: number;
   lives: number;
   speed: number;
   scrollX: number;
   nextObstacleDist: number;
   nextAmberDist: number;
   nextPowerupDist: number;
+  nextFossilDist: number;
+  nextShockwaveDist: number;
+  nextRouteDist: number;
+  nextHazardDist: number;
   nextSceneryDist: number;
   nextEntityId: number;
   hitstopTimer: number;
@@ -201,6 +271,12 @@ export interface GameState {
   dino: DinoState;
   obstacles: Obstacle[];
   pickups: Collectible[];
+  shockwaves: Shockwave[];
+  routes: RouteSegment[];
+  hazards: BiomeHazard[];
+  currentGhost: GhostSample[];
+  bestGhost: GhostRun | null;
+  ghostUpdated: boolean;
   scenery: SceneryProp[];
   particles: Particle[];
   particleCursor: number;
@@ -208,6 +284,7 @@ export interface GameState {
   popCursor: number;
   pendingSounds: SoundEvent[];
   reducedMotion: boolean;
+  reducedShake: boolean;
 }
 
 export interface HudSnapshot {
@@ -228,4 +305,26 @@ export interface HudSnapshot {
   multiplierMax: number;
   shieldTimer: number;
   shieldMax: number;
+  magnetTimer: number;
+  magnetMax: number;
+  rocketTimer: number;
+  rocketMax: number;
+  slowMoTimer: number;
+  slowMoMax: number;
+  rageMeter: number;
+  boostCharge: number;
+  fossilCount: number;
+  rideTimer: number;
+  rideMax: number;
+  vehicleTimer: number;
+  vehicleMax: number;
+  vehicleCooldown: number;
+  vehicleCooldownMax: number;
+  nearMissCount: number;
+  terrainId: string;
+  terrainName: string;
+  isChristmas: boolean;
+  isDaily: boolean;
+  dailyBest: number;
+  isNewDailyBest: boolean;
 }

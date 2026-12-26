@@ -1,18 +1,85 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  FOSSIL_INITIAL_DIST,
+  FOSSIL_MIN_GAP,
+  POWERUP_ACTIVE_EXTRA_GAP,
+  POWERUP_INITIAL_DIST,
+  POWERUP_MIN_GAP,
   createGameState,
   createObstacle,
+  emitMilestoneBurst,
+  emitPickupBurst,
   getMinimumReactionGap,
   getObstacleHitbox,
   getPlayerHitbox,
   rectsOverlap,
+  shouldTriggerVehicle,
   startNewRun,
   stepGame,
 } from './simulation';
+import {
+  createBiomeHazard,
+  GEYSER_BUBBLE_END,
+  GEYSER_ERUPT_END,
+  getGeyserHitbox,
+  getGeyserState,
+  getIceSlideBonus,
+  isPlayerOnIcePatch,
+  pickBiomeHazardKind,
+} from './hazards';
 import { GAME_CONFIG, type InputState } from './types';
-import { unlockItem, getDefaultProgress } from './storage';
-import { DINO_SKINS, RUNNER_OUTFITS } from './catalog';
+import {
+  claimAchievement,
+  claimDailyQuest,
+  getDefaultProgress,
+  grantChristmasFirstSkins,
+  grantMilestoneRewards,
+  normalizeProgress,
+  serializeForCloud,
+  unlockItem,
+} from './storage';
+import {
+  DINO_SKINS,
+  RIDEABLE_ITEMS,
+  RIDEABLE_SKINS,
+  RUNNER_OUTFITS,
+} from './catalog';
+import { getNextMilestone, MILESTONE_REWARDS } from './milestones';
+import {
+  ACHIEVEMENTS,
+  countClaimableRewards,
+  getDailyQuestsForDate,
+  getTodayDateKey,
+} from './quests';
+import {
+  CHRISTMAS_SCORE_THRESHOLD,
+  getTerrainBlend,
+  getTerrainForScore,
+} from './terrains';
+import { classifySwipe } from './input';
+import { DAY_CYCLE_SECONDS, getTimeOfDayLighting, getWeatherState } from './atmosphere';
+import {
+  getActiveSupportFloor,
+  getShockwaveHitbox,
+  hasPickupInRange,
+  isInsideTunnel,
+  recordGhostSample,
+  sampleGhostFrame,
+} from './mechanics';
+import { createSeededRng, getDailyDateKey, rankLeaderboardEntries } from './daily';
+import {
+  extractFirebaseErrorCode,
+  getAuthErrorMessage,
+  getCloudSyncErrorMessage,
+} from './authErrors';
+import {
+  clampVolume,
+  computeAmbientMix,
+  formatVolumePercent,
+  getEffectiveGain,
+  parseStoredVolume,
+} from './audioPrefs';
 
 const NO_INPUT: InputState = {
   jumpHeld: false,
@@ -120,6 +187,115 @@ test('energy fruit doubles score rate and shield prevents damage while smashing 
   assert.ok(state.bonusScore > bonusBefore);
 });
 
+test('magnet pulls nearby amber gems into the runner and tracks magnetAmberCount', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+
+  // Collect magnet
+  state.pickups.push({
+    id: 2001,
+    kind: 'magnet',
+    x: state.player.x,
+    yOffset: 40,
+    collected: false,
+    bobPhase: 0,
+  });
+  // Place an amber gem 180px ahead and high up so normal running wouldn't touch it
+  state.pickups.push({
+    id: 2002,
+    kind: 'amber',
+    x: state.player.x + 180,
+    yOffset: 150,
+    collected: false,
+    bobPhase: 0,
+  });
+
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.ok(state.magnetTimer > 6);
+  const startAmber = state.amberCollected;
+
+  for (let i = 0; i < 45; i++) {
+    stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+    if (state.amberCollected > startAmber) break;
+  }
+  assert.ok(state.amberCollected > startAmber);
+  assert.ok(state.magnetAmberCount >= 1);
+});
+
+test('rocket boosts speed and smashes obstacles, heart heals up to maxLives, clock slows speed', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+
+  // Test heart leaf healing capped at maxLives
+  state.lives = 1;
+  state.pickups.push({
+    id: 3001,
+    kind: 'heart',
+    x: state.player.x,
+    yOffset: 40,
+    collected: false,
+    bobPhase: 0,
+  });
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.lives, 2);
+
+  state.lives = GAME_CONFIG.maxLives;
+  state.pickups.push({
+    id: 3002,
+    kind: 'heart',
+    x: state.player.x,
+    yOffset: 40,
+    collected: false,
+    bobPhase: 0,
+  });
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.lives, GAME_CONFIG.maxLives);
+
+  // Test clock slow-mo reduces speed significantly
+  const baseDistanceBefore = state.distance;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  const normalStepDist = state.distance - baseDistanceBefore;
+
+  state.pickups.push({
+    id: 3003,
+    kind: 'clock',
+    x: state.player.x,
+    yOffset: 40,
+    collected: false,
+    bobPhase: 0,
+  });
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.ok(state.slowMoTimer > 4);
+  const slowBefore = state.distance;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  const slowStepDist = state.distance - slowBefore;
+  assert.ok(slowStepDist < normalStepDist * 0.75);
+
+  // Test rocket dash boosts speed and smashes obstacles safely
+  state.slowMoTimer = 0;
+  state.pickups.push({
+    id: 3004,
+    kind: 'rocket',
+    x: state.player.x,
+    yOffset: 40,
+    collected: false,
+    bobPhase: 0,
+  });
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.ok(state.rocketTimer > 3);
+  const fastBefore = state.distance;
+  const smashesBefore = state.shieldSmashes;
+  const bonusBefore = state.bonusScore;
+  const livesBefore = state.lives;
+  state.obstacles.push(createObstacle(3005, 'rock', state.player.x - 10, fixedRng));
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  const fastStepDist = state.distance - fastBefore;
+  assert.ok(fastStepDist > normalStepDist * 1.35);
+  assert.equal(state.lives, livesBefore);
+  assert.ok(state.shieldSmashes > smashesBefore);
+  assert.ok(state.bonusScore > bonusBefore);
+});
+
 test('collisions drain vitality, grant brief invulnerability, and end in gameover at 0 lives', () => {
   const state = createGameState();
   advancePastCountdown(state);
@@ -158,25 +334,872 @@ test('collisions drain vitality, grant brief invulnerability, and end in gameove
   assert.ok(state.bestScore >= state.score);
 });
 
-test('unlocking outfits and dino skins deducts points bank and prevents unaffordable unlocks', () => {
+test('unlocking outfits and dino skins works with points or amber and rejects unaffordable unlocks', () => {
   const start = getDefaultProgress();
   assert.equal(start.selectedOutfit, RUNNER_OUTFITS[0].id);
   assert.equal(start.selectedDino, DINO_SKINS[0].id);
+  assert.equal(RUNNER_OUTFITS.length, 17);
+  assert.equal(DINO_SKINS.length, 16);
+  assert.equal(RIDEABLE_ITEMS.length, 5);
+  assert.equal(RIDEABLE_SKINS.length, 6);
 
-  // Cannot unlock berry outfit with 0 points
-  assert.equal(unlockItem(start, 'outfit', 'berry'), null);
+  // Cannot unlock berry outfit with 0 points or 0 amber
+  assert.equal(unlockItem(start, 'outfit', 'berry', 'points'), null);
+  assert.equal(unlockItem(start, 'outfit', 'berry', 'amber'), null);
 
-  // Grant enough points
-  const rich = { ...start, pointsBank: 600 };
-  const afterOutfit = unlockItem(rich, 'outfit', 'berry');
+  // Unlock with points
+  const rich = { ...start, pointsBank: 600, amberBank: 20 };
+  const afterOutfit = unlockItem(rich, 'outfit', 'berry', 'points');
   assert.ok(afterOutfit !== null);
   assert.equal(afterOutfit.pointsBank, 400);
   assert.equal(afterOutfit.selectedOutfit, 'berry');
   assert.ok(afterOutfit.unlockedOutfits.includes('berry'));
 
-  const afterDino = unlockItem(afterOutfit, 'dino', 'volcano');
+  // Unlock dino with amber
+  const afterDino = unlockItem(afterOutfit, 'dino', 'volcano', 'amber');
   assert.ok(afterDino !== null);
-  assert.equal(afterDino.pointsBank, 150);
+  assert.equal(afterDino.amberBank, 12);
   assert.equal(afterDino.selectedDino, 'volcano');
   assert.ok(afterDino.unlockedDinos.includes('volcano'));
+
+  // Exclusive First-to-10,000 skins cannot be bought with points or amber
+  assert.equal(unlockItem(rich, 'outfit', 'northstar', 'points'), null);
+  assert.equal(unlockItem(rich, 'outfit', 'northstar', 'amber'), null);
+  assert.equal(unlockItem(rich, 'dino', 'frostrex', 'points'), null);
+  assert.equal(unlockItem(rich, 'dino', 'frostrex', 'amber'), null);
+
+  // Winner receives both skins cleanly via grantChristmasFirstSkins and can equip them
+  const winner = grantChristmasFirstSkins(afterDino);
+  assert.ok(winner.unlockedOutfits.includes('northstar'));
+  assert.ok(winner.unlockedDinos.includes('frostrex'));
+  const equipped = unlockItem(winner, 'outfit', 'northstar');
+  assert.equal(equipped?.selectedOutfit, 'northstar');
+});
+
+test('terrains shift smoothly across 5 biomes and switch to Christmas Wonderland at 10,000', () => {
+  assert.equal(getTerrainForScore(0), 'canyon');
+  assert.equal(getTerrainForScore(650), 'jungle');
+  assert.equal(getTerrainForScore(1250), 'volcano');
+  assert.equal(getTerrainForScore(1850), 'glacier');
+  assert.equal(getTerrainForScore(2450), 'twilight');
+  assert.equal(getTerrainForScore(3050), 'canyon');
+
+  // Christmas Wonderland triggers right at 10,000 with snow + stars + northern lights
+  assert.equal(getTerrainForScore(CHRISTMAS_SCORE_THRESHOLD), 'christmas');
+  const xmas = getTerrainBlend(CHRISTMAS_SCORE_THRESHOLD + 200);
+  assert.equal(xmas.currentId, 'christmas');
+  assert.equal(xmas.isChristmas, true);
+  assert.equal(xmas.isWinter, true);
+  assert.equal(xmas.palette.snowAmount, 1);
+  assert.equal(xmas.palette.auroraAmount, 1);
+
+  // Smooth transition window blends cleanly between Canyon and Jungle
+  const midBlend = getTerrainBlend(520);
+  assert.ok(midBlend.palette.skyTop !== getTerrainBlend(0).palette.skyTop);
+  assert.ok(midBlend.palette.skyTop !== getTerrainBlend(650).palette.skyTop);
+});
+
+test('daily quests rotate deterministically, award points + amber, and prevent double claims', () => {
+  const dateA = '2026-12-26';
+  const questsA1 = getDailyQuestsForDate(dateA);
+  const questsA2 = getDailyQuestsForDate(dateA);
+  assert.equal(questsA1.length, 3);
+  assert.deepEqual(
+    questsA1.map((q) => q.id),
+    questsA2.map((q) => q.id)
+  );
+
+  const q = questsA1[0];
+  const progress = {
+    ...getDefaultProgress(),
+    dailyDate: dateA,
+  };
+
+  // Not yet complete -> cannot claim
+  assert.equal(claimDailyQuest(progress, q.id), null);
+
+  // Complete target
+  progress.dailyStats[q.statKey] = q.target;
+  const ach = ACHIEVEMENTS[0]; // runsCompleted >= 1
+  progress.lifetimeStats.runsCompleted = 1;
+
+  assert.equal(
+    countClaimableRewards(
+      progress.dailyDate,
+      progress.dailyStats,
+      progress.claimedDailyQuests,
+      progress.lifetimeStats,
+      progress.claimedAchievements,
+      2
+    ),
+    2
+  );
+
+  const afterDaily = claimDailyQuest(progress, q.id);
+  assert.ok(afterDaily !== null);
+  assert.equal(afterDaily.pointsBank, q.rewardPoints);
+  assert.equal(afterDaily.amberBank, q.rewardAmber);
+  // Double-claim rejected
+  assert.equal(claimDailyQuest(afterDaily, q.id), null);
+
+  const afterAch = claimAchievement(afterDaily, ach.id);
+  assert.ok(afterAch !== null);
+  assert.equal(afterAch.pointsBank, q.rewardPoints + ach.rewardPoints);
+  assert.equal(afterAch.amberBank, q.rewardAmber + ach.rewardAmber);
+  assert.equal(claimAchievement(afterAch, ach.id), null);
+});
+
+test('normalizeProgress resets stale daily stats and serializes clean bounded cloud payloads', () => {
+  const today = getTodayDateKey();
+  const stale = normalizeProgress({
+    displayName: '   Trail   Hero  ',
+    bestScore: -50,
+    pointsBank: 999999999,
+    amberBank: 42.9,
+    unlockedOutfits: ['scout', 'fake_outfit'],
+    unlockedDinos: ['jungle', 'not_a_dino'],
+    selectedOutfit: 'fake_outfit',
+    dailyDate: '2020-01-01',
+    dailyStats: { runsCompleted: 99 },
+    claimedDailyQuests: ['dq_runs_3'],
+    email: 'secret@example.com', // must never be kept
+  });
+
+  assert.equal(stale.displayName, 'Trail Hero');
+  assert.equal(stale.bestScore, 0);
+  assert.equal(stale.pointsBank, 10000000);
+  assert.equal(stale.amberBank, 42);
+  assert.deepEqual(stale.unlockedOutfits, ['scout']);
+  assert.deepEqual(stale.unlockedDinos, ['jungle']);
+  assert.equal(stale.selectedOutfit, 'scout');
+  assert.equal(stale.dailyDate, today);
+  assert.equal(stale.dailyStats.runsCompleted, 0);
+  assert.deepEqual(stale.claimedDailyQuests, []);
+
+  const payload = serializeForCloud(stale);
+  assert.equal('email' in payload, false);
+  assert.equal(payload.dailyDate, today);
+});
+
+test('classifySwipe detects swipe up, swipe down, quick tap, and rejects horizontal drags', () => {
+  assert.equal(classifySwipe(4, -52, 120), 'jump');
+  assert.equal(classifySwipe(-6, 48, 140), 'duck');
+  assert.equal(classifySwipe(8, 10, 110), 'tap');
+  assert.equal(classifySwipe(80, 10, 180), null);
+  assert.equal(classifySwipe(5, 6, 450), null);
+});
+
+test('forgiving jump buffer launches on landing, coyote time works, and reducedShake caps impact shake', () => {
+  const state = createGameState();
+  state.reducedShake = true;
+  advancePastCountdown(state);
+  assert.equal(state.reducedShake, true);
+
+  // Jump up, press jump again while just above ground so input buffer fires on landing
+  stepGame(state, 1 / 60, { ...NO_INPUT, jumpHeld: true, jumpJustPressed: true }, fixedRng);
+  for (let i = 0; i < 65; i++) {
+    stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+    if (state.player.yOffset < 18 && state.player.vy < 0) {
+      stepGame(state, 1 / 60, { ...NO_INPUT, jumpHeld: true, jumpJustPressed: true }, fixedRng);
+      break;
+    }
+  }
+  const jumpsBeforeLand = state.jumpsCount;
+  for (let i = 0; i < 15; i++) {
+    stepGame(state, 1 / 60, { ...NO_INPUT, jumpHeld: true }, fixedRng);
+  }
+  assert.ok(state.jumpsCount > jumpsBeforeLand);
+
+  // Verify reducedShake sharply caps trauma on obstacle collision
+  state.hitstopTimer = 0;
+  state.player.invulnTimer = 0;
+  state.player.yOffset = 0;
+  state.player.isGrounded = true;
+  state.obstacles.push(createObstacle(5001, 'rock', state.player.x - 10, fixedRng));
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.ok(state.shakeTrauma <= 0.16);
+});
+
+test('day/sunset/night cycle transitions smoothly with bounded lighting and night rim glow', () => {
+  const day = getTimeOfDayLighting(0);
+  assert.equal(day.phase, 'day');
+  assert.equal(day.nightAmount, 0);
+
+  const sunset = getTimeOfDayLighting(DAY_CYCLE_SECONDS * 0.43);
+  assert.equal(sunset.phase, 'sunset');
+  assert.ok(sunset.sunsetAmount > 0.5);
+  assert.ok(sunset.rimGlowAlpha > 0.2);
+
+  const night = getTimeOfDayLighting(DAY_CYCLE_SECONDS * 0.7);
+  assert.equal(night.phase, 'night');
+  assert.ok(night.nightAmount > 0.8);
+  assert.ok(night.moonAlpha > 0.8);
+  assert.ok(night.rimGlowAlpha > 0.6);
+
+  const dawn = getTimeOfDayLighting(DAY_CYCLE_SECONDS * 0.91);
+  assert.equal(dawn.phase, 'dawn');
+  assert.ok(dawn.sunsetAmount > 0.4);
+
+  // Sample entire cycle to guarantee finite bounded outputs
+  for (let i = 0; i <= 24; i++) {
+    const l = getTimeOfDayLighting((i / 24) * DAY_CYCLE_SECONDS);
+    assert.ok(l.nightAmount >= 0 && l.nightAmount <= 1);
+    assert.ok(l.sunsetAmount >= 0 && l.sunsetAmount <= 1);
+    assert.ok(l.sunArc >= 0 && l.sunArc <= 1);
+    assert.ok(l.moonAlpha >= 0 && l.moonAlpha <= 1);
+    assert.ok(l.rimGlowAlpha >= 0 && l.rimGlowAlpha <= 1);
+    assert.ok(l.worldWashAlpha <= 0.35);
+  }
+});
+
+test('weather stays clear during intro and winter biomes, casts ash in volcano and dust gusts in canyon', () => {
+  assert.equal(getWeatherState(4, 'canyon').kind, 'clear');
+  assert.equal(getWeatherState(20, 'christmas').kind, 'clear');
+  assert.equal(getWeatherState(20, 'glacier').kind, 'clear');
+
+  const ash = getWeatherState(20, 'volcano');
+  assert.equal(ash.kind, 'ash');
+  assert.ok(ash.intensity > 0.25 && ash.intensity <= 1);
+
+  const dust = getWeatherState(14.5, 'canyon');
+  assert.equal(dust.kind, 'dust');
+  assert.ok(dust.intensity > 0.4 && dust.intensity <= 1);
+
+  const clearGap = getWeatherState(28, 'canyon');
+  assert.equal(clearGap.kind, 'clear');
+});
+
+test('grounded running spawns pooled footstep dust, rocket triggers dino stumble, and defeat triggers dino bite', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+
+  // Clear pool, then run grounded for several frames to cross stride contact phases
+  for (const p of state.particles) p.active = false;
+  for (let i = 0; i < 30; i++) {
+    stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  }
+  const activeDust = state.particles.filter((p) => p.active && p.shape === 'dust').length;
+  assert.ok(activeDust > 0);
+  assert.equal(state.particles.length, 160);
+
+  // Rocket pushback triggers expressive dino stumble recoil
+  state.pickups.push({
+    id: 6001,
+    kind: 'rocket',
+    x: state.player.x,
+    yOffset: 40,
+    collected: false,
+    bobPhase: 0,
+  });
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.ok(state.dino.stumbleTimer > 0.4);
+
+  // Final hit triggers expressive dino bite lunge
+  state.lives = 1;
+  state.rocketTimer = 0;
+  state.hitstopTimer = 0;
+  state.player.invulnTimer = 0;
+  state.obstacles.push(createObstacle(6002, 'rock', state.player.x - 10, fixedRng));
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.pendingGameOver, true);
+  assert.ok(state.dino.biteTimer > 0.3);
+});
+
+test('ghost rival records samples, interpolates smoothly, and promotes new best run on gameover', () => {
+  const samples: { t: number; y: number; d: 0 | 1 }[] = [];
+  recordGhostSample(samples, 0, 0, false);
+  recordGhostSample(samples, 0.05, 50, false); // too close -> skipped
+  assert.equal(samples.length, 1);
+  recordGhostSample(samples, 0.2, 80, true);
+  assert.equal(samples.length, 2);
+
+  const mid = sampleGhostFrame({ score: 500, samples }, 0.1);
+  assert.equal(mid.active, true);
+  assert.equal(mid.yOffset, 40);
+
+  const state = createGameState();
+  advancePastCountdown(state);
+  for (let i = 0; i < 30; i++) {
+    stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  }
+  assert.ok(state.currentGhost.length >= 2);
+  // Trigger gameover and confirm bestGhost is promoted
+  state.lives = 1;
+  state.hitstopTimer = 0;
+  state.player.invulnTimer = 0;
+  state.obstacles.push(createObstacle(7001, 'rock', state.player.x - 10, fixedRng));
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  for (let i = 0; i < 40; i++) {
+    stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  }
+  assert.equal(state.phase, 'gameover');
+  assert.equal(state.ghostUpdated, true);
+  assert.ok(state.bestGhost !== null && state.bestGhost.samples.length >= 2);
+});
+
+test('near-miss charges boost surge, cools rage, and pushes T-Rex back when reaching 100%', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+  state.rageMeter = 50;
+  state.boostCharge = 70;
+  state.dino.targetCloseness = 0.65;
+
+  // Position rock right behind player threshold so next step marks it passed closely
+  const obs = createObstacle(7101, 'rock', state.player.x - 18 - 44, fixedRng);
+  obs.width = 48;
+  obs.height = 42;
+  state.obstacles.push(obs);
+  // Place player just slightly above rock top for clean near-miss clearance
+  state.player.yOffset = 46;
+  state.player.isGrounded = false;
+  state.player.vy = 120;
+
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.ok(state.nearMissCount >= 1);
+  assert.ok(state.nearMissBoostTimer > 1.5);
+  assert.ok(state.rageMeter < 20);
+  assert.ok(state.dino.targetCloseness < 0.45);
+});
+
+test('Echo Canyon shockwaves require jump for low wave and duck for high wave', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+  const lowWave = {
+    id: 7201,
+    x: state.player.x - 10,
+    kind: 'low' as const,
+    yOffset: 0,
+    width: 34,
+    height: 46,
+    speedBonus: 200,
+    hit: false,
+    passed: false,
+    phase: 0,
+  };
+  const highWave = {
+    id: 7202,
+    x: state.player.x - 10,
+    kind: 'high' as const,
+    yOffset: 48,
+    width: 34,
+    height: 62,
+    speedBonus: 200,
+    hit: false,
+    passed: false,
+    phase: 0,
+  };
+
+  // Standing player gets hit by both
+  const standBox = getPlayerHitbox(state);
+  assert.equal(rectsOverlap(standBox, getShockwaveHitbox(lowWave, GAME_CONFIG.groundY)), true);
+  assert.equal(rectsOverlap(standBox, getShockwaveHitbox(highWave, GAME_CONFIG.groundY)), true);
+
+  // Ducking dodges high wave cleanly
+  stepGame(state, 1 / 60, { ...NO_INPUT, duckHeld: true, duckJustPressed: true }, fixedRng);
+  const duckBox = getPlayerHitbox(state);
+  assert.equal(rectsOverlap(duckBox, getShockwaveHitbox(highWave, GAME_CONFIG.groundY)), false);
+
+  // Jumping clears low wave cleanly
+  state.player.isDucking = false;
+  state.player.isGrounded = false;
+  state.player.yOffset = 75;
+  const jumpBox = getPlayerHitbox(state);
+  assert.equal(rectsOverlap(jumpBox, getShockwaveHitbox(lowWave, GAME_CONFIG.groundY)), false);
+});
+
+test('high ledge supports runner landing and low tunnel detection works cleanly', () => {
+  const routes = [
+    {
+      id: 7301,
+      x: 200,
+      width: 600,
+      ledgeY: 128,
+      tunnelHeight: 96,
+      hasEnteredLedge: false,
+      hasEnteredTunnel: false,
+    },
+  ];
+  assert.equal(getActiveSupportFloor(350, 134, 122, routes), 128);
+  assert.equal(getActiveSupportFloor(350, 60, 50, routes), 0);
+  assert.equal(getActiveSupportFloor(900, 128, 120, routes), 0);
+  assert.equal(isInsideTunnel(350, 0, routes), true);
+  assert.equal(isInsideTunnel(350, 128, routes), false);
+});
+
+test('collecting 3 fossils triggers Turn the Tables T-Rex ride that smashes obstacles and ends safely', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+  state.rageMeter = 80;
+
+  for (let i = 0; i < 3; i++) {
+    state.pickups.push({
+      id: 7400 + i,
+      kind: 'fossil',
+      x: state.player.x,
+      yOffset: 40,
+      collected: false,
+      bobPhase: 0,
+    });
+    stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  }
+  assert.equal(state.fossilCount, 0);
+  assert.ok(state.rideTimer > 4.5);
+  assert.equal(state.rageMeter, 0);
+
+  // Smash obstacle safely while riding T-Rex for +60 bonus
+  const livesBefore = state.lives;
+  const bonusBefore = state.bonusScore;
+  state.obstacles.push(createObstacle(7499, 'rock', state.player.x - 10, fixedRng));
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.lives, livesBefore);
+  assert.ok(state.bonusScore >= bonusBefore + 60);
+
+  // Expire rideTimer cleanly -> safe drop-off grants invulnerability
+  state.hitstopTimer = 0;
+  state.rideTimer = 0.01;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.rideTimer, 0);
+  assert.ok(state.player.invulnTimer >= 1.2);
+});
+
+test('Daily Canyon seeded PRNG is deterministic per date and spawns identical layouts', () => {
+  const todayKey = getDailyDateKey(new Date('2026-12-26T12:00:00Z'));
+  const rngA = createSeededRng(`canyon-daily-${todayKey}`);
+  const rngB = createSeededRng(`canyon-daily-${todayKey}`);
+  const rngOtherDay = createSeededRng('canyon-daily-2026-12-27');
+
+  const seqA = Array.from({ length: 8 }, () => rngA());
+  const seqB = Array.from({ length: 8 }, () => rngB());
+  const seqOther = Array.from({ length: 8 }, () => rngOtherDay());
+  assert.deepEqual(seqA, seqB);
+  assert.notDeepEqual(seqA, seqOther);
+  for (const n of seqA) {
+    assert.ok(n >= 0 && n < 1);
+  }
+
+  const run1 = createGameState();
+  const run2 = createGameState();
+  const simRng1 = createSeededRng(`canyon-daily-${todayKey}`);
+  const simRng2 = createSeededRng(`canyon-daily-${todayKey}`);
+  startNewRun(run1);
+  startNewRun(run2);
+  for (let i = 0; i < 420; i++) {
+    stepGame(run1, 1 / 60, NO_INPUT, simRng1);
+    stepGame(run2, 1 / 60, NO_INPUT, simRng2);
+  }
+  assert.ok(run1.obstacles.length > 0);
+  assert.deepEqual(
+    run1.obstacles.map((o) => ({ kind: o.kind, x: Math.round(o.x), yOffset: o.yOffset })),
+    run2.obstacles.map((o) => ({ kind: o.kind, x: Math.round(o.x), yOffset: o.yOffset }))
+  );
+  assert.deepEqual(
+    run1.pickups.map((p) => ({ kind: p.kind, x: Math.round(p.x), yOffset: p.yOffset })),
+    run2.pickups.map((p) => ({ kind: p.kind, x: Math.round(p.x), yOffset: p.yOffset }))
+  );
+});
+
+test('mission achievements unlock character outfits and dino skins without touching exclusive skins', () => {
+  const base = getDefaultProgress();
+  assert.equal(base.unlockedOutfits.includes('berry'), false);
+  assert.equal(base.unlockedDinos.includes('volcano'), false);
+
+  base.lifetimeStats.runsCompleted = 1;
+  base.lifetimeStats.totalObstaclesDodged = 75;
+
+  const afterFirst = claimAchievement(base, 'ach_first_run');
+  assert.ok(afterFirst !== null);
+  assert.ok(afterFirst.unlockedOutfits.includes('berry'));
+  assert.equal(afterFirst.unlockedOutfits.includes('northstar'), false);
+  assert.equal(claimAchievement(afterFirst, 'ach_first_run'), null);
+
+  const afterAce = claimAchievement(afterFirst, 'ach_dodge_75');
+  assert.ok(afterAce !== null);
+  assert.ok(afterAce.unlockedDinos.includes('volcano'));
+  assert.equal(afterAce.unlockedDinos.includes('frostrex'), false);
+});
+
+test('power-ups and fossils stay generously spaced and never cluster onto nearby pickups', () => {
+  assert.ok(POWERUP_INITIAL_DIST >= 3000);
+  assert.ok(POWERUP_MIN_GAP >= 4000);
+  assert.ok(FOSSIL_INITIAL_DIST >= 2200);
+  assert.ok(FOSSIL_MIN_GAP >= 2200);
+
+  assert.equal(
+    hasPickupInRange(1000, 1400, [
+      { x: 1200, collected: false },
+    ]),
+    true
+  );
+  assert.equal(
+    hasPickupInRange(1000, 1400, [
+      { x: 1200, collected: true },
+    ]),
+    false
+  );
+  assert.equal(
+    hasPickupInRange(1000, 1400, [
+      { x: 1800, collected: false },
+    ]),
+    false
+  );
+
+  // Confirm active buff pushes the next power-up gap even further out
+  const state = createGameState();
+  advancePastCountdown(state);
+  state.obstacles = [];
+  state.pickups = [];
+  state.shieldTimer = 4;
+  state.nextPowerupDist = 1;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.ok(state.nextPowerupDist >= POWERUP_MIN_GAP + POWERUP_ACTIVE_EXTRA_GAP - 20);
+});
+
+test('auth error formatting surfaces exact Firebase Auth and Firestore causes', () => {
+  assert.equal(extractFirebaseErrorCode({ code: 'auth/unauthorized-domain' }), 'auth/unauthorized-domain');
+  assert.equal(
+    extractFirebaseErrorCode(new Error('Firebase: Error (auth/popup-blocked).')),
+    'auth/popup-blocked'
+  );
+  assert.equal(getAuthErrorMessage({ code: 'auth/popup-closed-by-user' }), null);
+  assert.equal(getAuthErrorMessage({ code: 'auth/cancelled-popup-request' }), null);
+
+  const unauthMsg = getAuthErrorMessage({ code: 'auth/unauthorized-domain' }, 'localhost');
+  assert.ok(unauthMsg && unauthMsg.includes('localhost') && unauthMsg.includes('Authorized domains'));
+
+  const blockedMsg = getAuthErrorMessage({ code: 'auth/popup-blocked' });
+  assert.ok(blockedMsg && blockedMsg.toLowerCase().includes('popup'));
+
+  const disabledMsg = getAuthErrorMessage({ code: 'auth/operation-not-allowed' });
+  assert.ok(disabledMsg && disabledMsg.includes('Sign-in method'));
+
+  const quotaMsg = getCloudSyncErrorMessage(new Error('Quota exceeded.'), 'save');
+  assert.ok(quotaMsg.toLowerCase().includes('quota'));
+
+  const permMsg = getCloudSyncErrorMessage(new Error('Missing or insufficient permissions.'), 'load');
+  assert.ok(permMsg.toLowerCase().includes('permission'));
+});
+
+test('vibrant pickup and milestone bursts emit rings, stars, sparks, and outlined hero effects', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+
+  // Amber burst
+  emitPickupBurst(state, 400, 380, 'amber', fixedRng);
+  const amberActive = state.particles.filter((p) => p.active);
+  assert.ok(amberActive.length >= 16);
+  assert.ok(amberActive.some((p) => p.shape === 'ring'));
+  assert.ok(amberActive.some((p) => p.shape === 'star'));
+  assert.ok(amberActive.some((p) => p.shape === 'spark'));
+  assert.ok(amberActive.some((p) => p.outline === true));
+
+  // Fruit burst (double ring + larger particle fountain)
+  state.particles.forEach((p) => { p.active = false; });
+  emitPickupBurst(state, 420, 360, 'fruit', fixedRng);
+  const fruitActive = state.particles.filter((p) => p.active);
+  assert.equal(fruitActive.filter((p) => p.shape === 'ring').length, 2);
+  assert.ok(fruitActive.length >= 24);
+
+  // Rocket power-up burst
+  state.particles.forEach((p) => { p.active = false; });
+  emitPickupBurst(state, 420, 360, 'rocket', fixedRng);
+  const rocketActive = state.particles.filter((p) => p.active);
+  assert.equal(rocketActive.filter((p) => p.shape === 'ring').length, 2);
+  assert.ok(rocketActive.length >= 26);
+
+  // Major milestone burst spawns rainbow-gold confetti stars + double halo rings
+  state.particles.forEach((p) => { p.active = false; });
+  emitMilestoneBurst(state, 360, 380, true, fixedRng);
+  const msActive = state.particles.filter((p) => p.active);
+  assert.equal(msActive.filter((p) => p.shape === 'ring').length, 2);
+  assert.ok(msActive.length >= 30);
+});
+
+test('exclusive milestone rewards cannot be bought, unlock at exact thresholds, and never grant Christmas skins', () => {
+  const rich = {
+    ...getDefaultProgress(),
+    pointsBank: 99999,
+    amberBank: 9999,
+  };
+
+  // Milestone-exclusive skins must not be purchasable with points or amber
+  assert.equal(unlockItem(rich, 'outfit', 'canyon_ace', 'points'), null);
+  assert.equal(unlockItem(rich, 'outfit', 'canyon_ace', 'amber'), null);
+  assert.equal(unlockItem(rich, 'dino', 'obsidian', 'points'), null);
+  assert.equal(unlockItem(rich, 'outfit', 'nebula', 'points'), null);
+  assert.equal(unlockItem(rich, 'dino', 'prismatic', 'amber'), null);
+
+  assert.equal(getNextMilestone(0)?.score, 500);
+  assert.equal(getNextMilestone(600)?.score, 1500);
+  assert.equal(getNextMilestone(5000), null);
+
+  // Crossing 500 unlocks Golden Pioneer + bonus pts/amber
+  const base = getDefaultProgress();
+  const r1 = grantMilestoneRewards(base, 500, true);
+  assert.equal(r1.unlocked.length, 1);
+  assert.equal(r1.unlocked[0].rewardId, 'canyon_ace');
+  assert.ok(r1.progress.unlockedOutfits.includes('canyon_ace'));
+  assert.equal(r1.progress.pointsBank, MILESTONE_REWARDS[0].bonusPoints);
+  assert.equal(r1.progress.amberBank, MILESTONE_REWARDS[0].bonusAmber);
+  assert.equal(r1.progress.unlockedOutfits.includes('northstar'), false);
+  assert.equal(r1.progress.unlockedDinos.includes('frostrex'), false);
+
+  // Idempotent: re-running at 500 grants nothing again
+  const rRepeat = grantMilestoneRewards(r1.progress, 500, true);
+  assert.equal(rRepeat.unlocked.length, 0);
+  assert.equal(rRepeat.progress.pointsBank, r1.progress.pointsBank);
+
+  // Retroactive skin-only unlock at 5,000 grants remaining skins with zero bonus duplication
+  const rAll = grantMilestoneRewards(r1.progress, 5000, false);
+  assert.equal(rAll.unlocked.length, 3);
+  assert.ok(rAll.progress.unlockedDinos.includes('obsidian'));
+  assert.ok(rAll.progress.unlockedOutfits.includes('nebula'));
+  assert.ok(rAll.progress.unlockedDinos.includes('prismatic'));
+  assert.equal(rAll.progress.pointsBank, r1.progress.pointsBank);
+});
+
+test('audio volume helpers clamp, parse, format, and apply mute cleanly', () => {
+  assert.equal(clampVolume(-0.5), 0);
+  assert.equal(clampVolume(1.5), 1);
+  assert.equal(clampVolume(0.42), 0.42);
+  assert.equal(clampVolume(Number.NaN), 1);
+  assert.equal(clampVolume(Number.POSITIVE_INFINITY, 0.7), 0.7);
+
+  assert.equal(parseStoredVolume(null), 1);
+  assert.equal(parseStoredVolume(''), 1);
+  assert.equal(parseStoredVolume('abc', 0.8), 0.8);
+  assert.equal(parseStoredVolume('0.65'), 0.65);
+  assert.equal(parseStoredVolume('2'), 1);
+  assert.equal(parseStoredVolume('-1'), 0);
+
+  assert.equal(formatVolumePercent(0), '0%');
+  assert.equal(formatVolumePercent(0.75), '75%');
+  assert.equal(formatVolumePercent(1), '100%');
+  assert.equal(formatVolumePercent(1.2), '100%');
+
+  assert.equal(getEffectiveGain(0.8, true), 0);
+  assert.equal(getEffectiveGain(0.8, false), 0.8);
+  assert.equal(getEffectiveGain(0, false), 0);
+});
+
+test('ambient weather audio mix adapts smoothly across biomes and weather intensities', () => {
+  const calm = computeAmbientMix('clear', 0, 'canyon');
+  const dust = computeAmbientMix('dust', 0.8, 'canyon');
+  const ash = computeAmbientMix('ash', 0.7, 'volcano');
+  const snow = computeAmbientMix('clear', 0, 'christmas');
+
+  assert.equal(calm.profile, 'breeze');
+  assert.equal(dust.profile, 'dust');
+  assert.equal(ash.profile, 'ash');
+  assert.equal(snow.profile, 'snow');
+  assert.ok(dust.gain > calm.gain);
+  assert.ok(ash.gain > calm.gain);
+  assert.ok(snow.frequency > dust.frequency);
+  assert.ok(dust.gain <= 0.15 && ash.gain <= 0.15 && snow.gain <= 0.15);
+});
+
+test('Daily Canyon leaderboard ranks highest score first, breaks ties by earliest time, and flags current user', () => {
+  const ranked = rankLeaderboardEntries(
+    [
+      { ownerId: 'u2', displayName: 'Kai', score: 1200, selectedOutfit: 'explorer', selectedDino: 'classic', updatedAtMs: 500 },
+      { ownerId: 'u1', displayName: 'Ava', score: 1500, selectedOutfit: 'berry', selectedDino: 'volcano', updatedAtMs: 900 },
+      { ownerId: 'u3', displayName: 'Leo', score: 1200, selectedOutfit: 'nebula', selectedDino: 'obsidian', updatedAtMs: 200 },
+    ],
+    'u2'
+  );
+  assert.deepEqual(
+    ranked.map((r) => ({ ownerId: r.ownerId, rank: r.rank, isMe: r.isMe })),
+    [
+      { ownerId: 'u1', rank: 1, isMe: false },
+      { ownerId: 'u3', rank: 2, isMe: false },
+      { ownerId: 'u2', rank: 3, isMe: true },
+    ]
+  );
+});
+
+test('lava geyser follows bubbling -> erupting (lethal) -> cooling (safe) cycle with bounded ratios', () => {
+  const bubbling = getGeyserState(0.5, 0);
+  assert.equal(bubbling.phase, 'bubbling');
+  assert.equal(bubbling.lethal, false);
+  assert.ok(bubbling.warnRatio >= 0.25 && bubbling.warnRatio <= 1);
+
+  const erupting = getGeyserState(GEYSER_BUBBLE_END + 0.45, 0);
+  assert.equal(erupting.phase, 'erupting');
+  assert.equal(erupting.lethal, true);
+  assert.ok(erupting.heightRatio > 0.85 && erupting.heightRatio <= 1);
+
+  const cooling = getGeyserState(GEYSER_ERUPT_END + 0.35, 0);
+  assert.equal(cooling.phase, 'cooling');
+  assert.equal(cooling.lethal, false);
+  assert.ok(cooling.heightRatio >= 0 && cooling.heightRatio < 0.2);
+
+  const geyser = createBiomeHazard(9001, 'lava_geyser', 400, fixedRng);
+  assert.equal(getGeyserHitbox(geyser, bubbling, GAME_CONFIG.groundY), null);
+  assert.equal(getGeyserHitbox(geyser, cooling, GAME_CONFIG.groundY), null);
+  const hotBox = getGeyserHitbox(geyser, erupting, GAME_CONFIG.groundY);
+  assert.ok(hotBox !== null && hotBox.h > 60 && hotBox.w > 20);
+});
+
+test('pickBiomeHazardKind respects warm-up window and picks biome-authentic hazards', () => {
+  assert.equal(pickBiomeHazardKind('volcano', 50, 2, fixedRng), null);
+  assert.equal(pickBiomeHazardKind('volcano', 1300, 15, fixedRng), 'lava_geyser');
+  assert.equal(pickBiomeHazardKind('glacier', 1900, 20, fixedRng), 'ice_patch');
+  assert.equal(pickBiomeHazardKind('christmas', 10200, 40, fixedRng), 'ice_patch');
+  assert.equal(pickBiomeHazardKind('canyon', 300, 12, () => 0.1), 'lava_geyser');
+  assert.equal(pickBiomeHazardKind('canyon', 300, 12, () => 0.9), null);
+});
+
+test('ice slide boosts speed and jump without damaging runner, and erupting lava geyser respects shield', () => {
+  assert.deepEqual(getIceSlideBonus(false), { speedMult: 1, jumpMult: 1 });
+  const boost = getIceSlideBonus(true);
+  assert.ok(boost.speedMult > 1.1 && boost.jumpMult > 1.05);
+
+  const state = createGameState();
+  advancePastCountdown(state);
+  const ice = createBiomeHazard(9101, 'ice_patch', state.player.x - 40, fixedRng);
+  state.hazards.push(ice);
+  assert.equal(isPlayerOnIcePatch(state.player.x, 0, true, state.hazards), true);
+  assert.equal(isPlayerOnIcePatch(state.player.x, 40, false, state.hazards), false);
+
+  const livesBefore = state.lives;
+  const bonusBefore = state.bonusScore;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.onIce, true);
+  assert.equal(state.lives, livesBefore);
+  assert.ok(state.bonusScore >= bonusBefore + 15);
+  assert.ok(state.iceSlideTimer > 0);
+
+  // Shield safely quenches an erupting lava geyser and grants bonus points
+  state.hazards.length = 0;
+  state.shieldTimer = 4;
+  state.player.invulnTimer = 0;
+  state.player.yOffset = 0;
+  state.elapsedTime = GEYSER_BUBBLE_END + 0.45;
+  const geyser = createBiomeHazard(9102, 'lava_geyser', state.player.x - 24, () => 0);
+  geyser.animOffset = 0;
+  state.hazards.push(geyser);
+  const bonusBeforeQuench = state.bonusScore;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.lives, livesBefore);
+  assert.ok(state.bonusScore >= bonusBeforeQuench + 35);
+});
+
+test('new outfits, dinos, rideable items, and rideable skins unlock with points or stars and normalize safely', () => {
+  const start = getDefaultProgress();
+  assert.equal(start.selectedVehicle, 'skateboard');
+  assert.equal(start.selectedVehicleSkin, 'classic');
+  assert.deepEqual(start.unlockedVehicles, ['skateboard']);
+  assert.deepEqual(start.unlockedVehicleSkins, ['classic']);
+
+  // Cannot unlock unaffordable rideable or skin
+  assert.equal(unlockItem(start, 'vehicle', 'toilet', 'points'), null);
+  assert.equal(unlockItem(start, 'vehicleSkin', 'rainbow', 'amber'), null);
+
+  const rich = { ...start, pointsBank: 6000, amberBank: 160 };
+  const afterCowboy = unlockItem(rich, 'outfit', 'cowboy', 'points');
+  assert.ok(afterCowboy && afterCowboy.unlockedOutfits.includes('cowboy'));
+  assert.equal(afterCowboy.selectedOutfit, 'cowboy');
+
+  const afterMagma = unlockItem(afterCowboy, 'dino', 'magma', 'amber');
+  assert.ok(afterMagma && afterMagma.unlockedDinos.includes('magma'));
+  assert.equal(afterMagma.selectedDino, 'magma');
+
+  const afterToilet = unlockItem(afterMagma, 'vehicle', 'toilet', 'points');
+  assert.ok(afterToilet && afterToilet.unlockedVehicles.includes('toilet'));
+  assert.equal(afterToilet.selectedVehicle, 'toilet');
+
+  const afterRainbow = unlockItem(afterToilet, 'vehicleSkin', 'rainbow', 'amber');
+  assert.ok(afterRainbow && afterRainbow.unlockedVehicleSkins.includes('rainbow'));
+  assert.equal(afterRainbow.selectedVehicleSkin, 'rainbow');
+
+  // Invalid IDs stripped cleanly during normalizeProgress
+  const normalized = normalizeProgress({
+    unlockedVehicles: ['skateboard', 'toilet', 'jetpack_fake'],
+    selectedVehicle: 'jetpack_fake',
+    unlockedVehicleSkins: ['classic', 'rainbow', 'fake_paint'],
+    selectedVehicleSkin: 'rainbow',
+  });
+  assert.deepEqual(normalized.unlockedVehicles, ['skateboard', 'toilet']);
+  assert.equal(normalized.selectedVehicle, 'skateboard');
+  assert.deepEqual(normalized.unlockedVehicleSkins, ['classic', 'rainbow']);
+  assert.equal(normalized.selectedVehicleSkin, 'rainbow');
+
+  const payload = serializeForCloud(normalized);
+  assert.deepEqual(payload.unlockedVehicles, ['skateboard', 'toilet']);
+  assert.equal(payload.selectedVehicleSkin, 'rainbow');
+});
+
+test('shouldTriggerVehicle fires on Up+Down chord or explicit button trigger', () => {
+  assert.equal(shouldTriggerVehicle(NO_INPUT), false);
+  assert.equal(shouldTriggerVehicle({ ...NO_INPUT, jumpHeld: true, jumpJustPressed: true }), false);
+  assert.equal(shouldTriggerVehicle({ ...NO_INPUT, duckHeld: true, duckJustPressed: true }), false);
+  // Both held, but neither freshly pressed -> false
+  assert.equal(shouldTriggerVehicle({ ...NO_INPUT, jumpHeld: true, duckHeld: true }), false);
+  // Up+Down chord pressed together -> true!
+  assert.equal(
+    shouldTriggerVehicle({
+      ...NO_INPUT,
+      jumpHeld: true,
+      duckHeld: true,
+      jumpJustPressed: true,
+      duckJustPressed: true,
+    }),
+    true
+  );
+  // Holding one then pressing the other -> true!
+  assert.equal(
+    shouldTriggerVehicle({
+      ...NO_INPUT,
+      jumpHeld: true,
+      duckHeld: true,
+      duckJustPressed: true,
+    }),
+    true
+  );
+  // Mobile/HUD button trigger -> true!
+  assert.equal(shouldTriggerVehicle({ ...NO_INPUT, vehicleTrigger: true }), true);
+});
+
+test('rideable boosts speed, suppresses accidental frame-0 jump, and absorbs 1 hit as a wipeout', () => {
+  const state = createGameState();
+  advancePastCountdown(state);
+  assert.equal(state.vehicleTimer, 0);
+  assert.equal(state.vehicleCooldown, 0);
+
+  // Measure normal single-frame distance
+  const baseDistBefore = state.distance;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  const normalStep = state.distance - baseDistBefore;
+
+  // Activate rideable via Up+Down chord
+  stepGame(
+    state,
+    1 / 60,
+    {
+      ...NO_INPUT,
+      jumpHeld: true,
+      duckHeld: true,
+      jumpJustPressed: true,
+      duckJustPressed: true,
+    },
+    fixedRng
+  );
+  assert.ok(state.vehicleTimer > GAME_CONFIG.vehicleDuration - 0.1);
+  assert.ok(state.vehicleCooldown > 0);
+  // No accidental jump on activation frame
+  assert.equal(state.player.yOffset, 0);
+  assert.equal(state.player.isGrounded, true);
+
+  // Speed boost while riding
+  const rideDistBefore = state.distance;
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  const rideStep = state.distance - rideDistBefore;
+  assert.ok(rideStep > normalStep * 1.15);
+
+  // Obstacle hit while riding triggers wipeout with zero life lost and grants invulnerability
+  const livesBefore = state.lives;
+  state.obstacles.push(createObstacle(9501, 'rock', state.player.x - 10, fixedRng));
+  stepGame(state, 1 / 60, NO_INPUT, fixedRng);
+  assert.equal(state.lives, livesBefore);
+  assert.equal(state.vehicleTimer, 0);
+  assert.ok(state.player.invulnTimer >= 1.0);
 });

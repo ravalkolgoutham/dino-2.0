@@ -166,3 +166,111 @@ export function ArrowDownIcon({ className = 'h-6 w-6' }: { className?: string })
     </svg>
   );
 }
+
+export function TrophyIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M7 4H17V9.5A5 5 0 0 1 7 9.5V4Z" fill="#F4C95D" />
+      <path d="M7 6H4.5A2.5 2.5 0 0 0 7 10.5" />
+      <path d="M17 6H19.5A2.5 2.5 0 0 1 17 10.5" />
+      <path d="M12 14.5V19" />
+      <path d="M8.5 19H15.5" />
+    </svg>
+  );
+}
+
+export function MagnetIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        d="M6 12V6H10V12A2 2 0 0 0 14 12V6H18V12A6 6 0 0 1 6 12Z"
+        fill="#48BB78"
+        stroke="#2B1B14"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      <rect x="6" y="4" width="4" height="3.5" fill="#FFD166" stroke="#2B1B14" strokeWidth="1.6" />
+      <rect x="14" y="4" width="4" height="3.5" fill="#FFD166" stroke="#2B1B14" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+export function RocketIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        d="M12 2.5C15.8 5.2 17 9.5 16.5 15L12 17.5L7.5 15C7 9.5 8.2 5.2 12 2.5Z"
+        fill="#E85D3F"
+        stroke="#2B1B14"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="9.5" r="2.3" fill="#56D6E8" stroke="#2B1B14" strokeWidth="1.6" />
+      <path d="M9.5 16.5L12 21.5L14.5 16.5Z" fill="#FFD166" stroke="#2B1B14" strokeWidth="1.8" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function ClockIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="8.5" fill="#669DF6" stroke="#2B1B14" strokeWidth="2.2" />
+      <circle cx="12" cy="12" r="6" fill="#FFF8EB" />
+      <path d="M12 8V12L14.8 13.8" stroke="#2B1B14" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </svg>
+  );
+}
+
+export function UserIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="8.5" r="3.8" fill="#FFF8EB" />
+      <path d="M5 19.5C5.6 15.8 8.4 14 12 14C15.6 14 18.4 15.8 19 19.5" />
+    </svg>
+  );
+}
+
+export function FossilIcon({ className = 'h-4 w-4', filled = true }: { className?: string; filled?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        fill={filled ? '#F4C95D' : '#5E4436'}
+        stroke="#2B1B14"
+        strokeWidth="2.2"
+      />
+      <path
+        d="M12.5 12C12.5 11.2 13.1 10.6 13.9 10.6C15.2 10.6 16.2 11.6 16.2 13C16.2 15.2 14.3 16.8 12 16.8C8.9 16.8 6.8 14.4 6.8 11.5C6.8 8.2 9.4 5.9 12.6 5.9C15.6 5.9 17.8 8 18.1 10.7"
+        fill="none"
+        stroke={filled ? '#6E4212' : '#9B7F6E'}
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function SlidersIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 7H9" />
+      <path d="M13 7H20" />
+      <circle cx="11" cy="7" r="2.2" fill="#FFF8EB" />
+      <path d="M4 17H13" />
+      <path d="M17 17H20" />
+      <circle cx="15" cy="17" r="2.2" fill="#FFF8EB" />
+    </svg>
+  );
+}
+
