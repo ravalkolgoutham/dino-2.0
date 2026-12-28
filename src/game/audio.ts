@@ -452,6 +452,16 @@ class GameAudio {
         this.sweepTone('sawtooth', 420, 150, 0.18, 0.11 * g, now);
         this.sweepTone('triangle', 260, 95, 0.22, 0.09 * g, now + 0.06);
         break;
+      case 'slam':
+        this.sweepTone('triangle', 190, 46, 0.22, 0.2 * g, now);
+        this.sweepTone('sawtooth', 120, 40, 0.14, 0.11 * g, now + 0.02);
+        this.sweepTone('sine', 420, 180, 0.12, 0.06 * g, now);
+        break;
+      case 'spring':
+        this.sweepTone('sine', 240 * pitch, 720 * pitch, 0.14, 0.16 * g, now);
+        this.sweepTone('triangle', 360 * pitch, 980 * pitch, 0.18, 0.11 * g, now + 0.05);
+        this.sweepTone('sine', 520 * pitch, 1180 * pitch, 0.14, 0.06 * g, now + 0.1);
+        break;
       case 'gameover':
         this.sweepTone('sawtooth', 290, 210, 0.18, 0.13 * g, now);
         this.sweepTone('sawtooth', 210, 130, 0.26, 0.13 * g, now + 0.16);
@@ -518,6 +528,61 @@ class GameAudio {
       osc.stop(startTime + duration + 0.02);
     } catch {
       // Ignore audio scheduling errors
+    }
+  }
+  playCrateShake(): void {
+    const g = getEffectiveGain(this.sfxVolume, this.muted);
+    if (g <= 0) return;
+    this.unlock();
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const notes = [280, 320, 295, 360];
+      notes.forEach((freq, i) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + i * 0.11);
+        osc.frequency.exponentialRampToValueAtTime(freq * 1.15, now + i * 0.11 + 0.08);
+        gain.gain.setValueAtTime(0.0001, now + i * 0.11);
+        gain.gain.linearRampToValueAtTime(0.08 * g, now + i * 0.11 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.11 + 0.09);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now + i * 0.11);
+        osc.stop(now + i * 0.11 + 0.1);
+      });
+    } catch {
+      // Ignore scheduling issues
+    }
+  }
+
+  playCrateReveal(highRarity: boolean): void {
+    const g = getEffectiveGain(this.sfxVolume, this.muted);
+    if (g <= 0) return;
+    this.unlock();
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      const now = this.ctx.currentTime;
+      const chord = highRarity ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [523.25, 659.25, 783.99];
+      chord.forEach((freq, i) => {
+        if (!this.ctx) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = highRarity ? 'sine' : 'triangle';
+        const t = now + i * 0.055;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.linearRampToValueAtTime((highRarity ? 0.11 : 0.09) * g, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + (highRarity ? 0.55 : 0.34));
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + (highRarity ? 0.58 : 0.36));
+      });
+    } catch {
+      // Ignore scheduling issues
     }
   }
 }

@@ -274,3 +274,98 @@ export function SlidersIcon({ className = 'h-5 w-5' }: { className?: string }) {
   );
 }
 
+export function ShuffleIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M16 4H20V8" />
+      <path d="M4 20L20 4" />
+      <path d="M20 16V20H16" />
+      <path d="M15 15L20 20" />
+      <path d="M4 4L9 9" />
+    </svg>
+  );
+}
+
+export function GiftIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <rect
+        x="3"
+        y="9"
+        width="18"
+        height="12"
+        rx="2.2"
+        fill="#F4A236"
+        stroke="#2B1B14"
+        strokeWidth="2.2"
+      />
+      <rect
+        x="2"
+        y="6"
+        width="20"
+        height="4.5"
+        rx="1.5"
+        fill="#FFD166"
+        stroke="#2B1B14"
+        strokeWidth="2.2"
+      />
+      <rect x="10.2" y="6" width="3.6" height="15" fill="#E85D3F" stroke="#2B1B14" strokeWidth="1.6" />
+      <path
+        d="M12 6C10.5 2.5 6.8 2.8 7.5 5.2C7.9 6.3 10.1 6 12 6Z"
+        fill="#E85D3F"
+        stroke="#2B1B14"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 6C13.5 2.5 17.2 2.8 16.5 5.2C16.1 6.3 13.9 6 12 6Z"
+        fill="#E85D3F"
+        stroke="#2B1B14"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function FlameIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        d="M12 2.5C13.8 6 18 8.3 18 13.4C18 17.5 15.3 21 12 21C8.7 21 6 17.5 6 13.4C6 10.6 7.4 8.5 8.8 7.1C8.9 8.8 9.6 9.8 10.4 10.1C9.9 7.3 10.7 4.7 12 2.5Z"
+        fill="#FF7B29"
+        stroke="#2B1B14"
+        strokeWidth="2.1"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M12 11.4C13.2 13 14.5 14.1 14.5 16.1C14.5 17.8 13.4 19.1 12 19.1C10.6 19.1 9.5 17.8 9.5 16.1C9.5 14.2 10.7 13 12 11.4Z"
+        fill="#FFE066"
+      />
+    </svg>
+  );
+}
+
+export function BoltIcon({ className = 'h-5 w-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        d="M13.5 2.5L5.5 13.2H11.6L10.3 21.5L18.5 10.4H12.4L13.5 2.5Z"
+        fill="#FFD166"
+        stroke="#2B1B14"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+

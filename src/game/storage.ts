@@ -1,4 +1,5 @@
-import { DINO_SKINS, RIDEABLE_ITEMS, RIDEABLE_SKINS, RUNNER_OUTFITS } from './catalog';
+import { DINO_SKINS, RIDEABLE_ITEMS, RIDEABLE_SKINS, RUNNER_OUTFITS, TRAIL_EFFECTS } from './catalog';
+import { getBoostersTotalCost, type BoosterId } from './modes';
 import { MILESTONE_REWARDS, type MilestoneReward } from './milestones';
 import {
   ACHIEVEMENTS,
@@ -9,6 +10,19 @@ import {
   sanitizeStats,
   type StatCounters,
 } from './quests';
+import {
+  createEmptyLoginStreak,
+  getStreakStatus,
+  sanitizeLoginStreak,
+  type LoginStreakState,
+} from './streak';
+import {
+  createEmptyUpgrades,
+  getNextUpgradeCost,
+  sanitizeUpgrades,
+  type UpgradeId,
+  type UpgradeLevels,
+} from './upgrades';
 
 export interface PlayerProgress {
   displayName: string;
@@ -23,12 +37,17 @@ export interface PlayerProgress {
   selectedVehicle: string;
   unlockedVehicleSkins: string[];
   selectedVehicleSkin: string;
+  unlockedTrails: string[];
+  selectedTrail: string;
+  bestTimeAttackScore: number;
   muted: boolean;
   lifetimeStats: StatCounters;
   claimedAchievements: string[];
   dailyDate: string;
   dailyStats: StatCounters;
   claimedDailyQuests: string[];
+  upgrades: UpgradeLevels;
+  loginStreak: LoginStreakState;
 }
 
 // Guest storage is isolated strictly under a single non-PII key; signed-in user data lives strictly in Firestore!
@@ -48,12 +67,17 @@ export function getDefaultProgress(displayName = 'Guest Explorer'): PlayerProgre
     selectedVehicle: RIDEABLE_ITEMS[0].id,
     unlockedVehicleSkins: [RIDEABLE_SKINS[0].id],
     selectedVehicleSkin: RIDEABLE_SKINS[0].id,
+    unlockedTrails: [TRAIL_EFFECTS[0].id],
+    selectedTrail: TRAIL_EFFECTS[0].id,
+    bestTimeAttackScore: 0,
     muted: false,
     lifetimeStats: createEmptyStats(),
     claimedAchievements: [],
     dailyDate: getTodayDateKey(),
     dailyStats: createEmptyStats(),
     claimedDailyQuests: [],
+    upgrades: createEmptyUpgrades(),
+    loginStreak: createEmptyLoginStreak(),
   };
 }
 
@@ -87,6 +111,7 @@ const VALID_OUTFITS = new Set(RUNNER_OUTFITS.map((o) => o.id));
 const VALID_DINOS = new Set(DINO_SKINS.map((d) => d.id));
 const VALID_VEHICLES = new Set(RIDEABLE_ITEMS.map((v) => v.id));
 const VALID_VEHICLE_SKINS = new Set(RIDEABLE_SKINS.map((s) => s.id));
+const VALID_TRAILS = new Set(TRAIL_EFFECTS.map((t) => t.id));
 const VALID_ACHS = new Set(ACHIEVEMENTS.map((a) => a.id));
 
 export function normalizeProgress(raw: unknown, fallbackName = 'Explorer'): PlayerProgress {
@@ -119,6 +144,16 @@ export function normalizeProgress(raw: unknown, fallbackName = 'Explorer'): Play
     typeof obj.selectedVehicleSkin === 'string' && unlockedVehicleSkins.includes(obj.selectedVehicleSkin)
       ? obj.selectedVehicleSkin
       : RIDEABLE_SKINS[0].id;
+  const unlockedTrails = sanitizeIdList(
+    obj.unlockedTrails,
+    VALID_TRAILS,
+    TRAIL_EFFECTS[0].id,
+    25
+  );
+  const selectedTrail =
+    typeof obj.selectedTrail === 'string' && unlockedTrails.includes(obj.selectedTrail)
+      ? obj.selectedTrail
+      : TRAIL_EFFECTS[0].id;
 
   const today = getTodayDateKey();
   const rawDate = typeof obj.dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.dailyDate)
@@ -141,6 +176,9 @@ export function normalizeProgress(raw: unknown, fallbackName = 'Explorer'): Play
     selectedVehicle,
     unlockedVehicleSkins,
     selectedVehicleSkin,
+    unlockedTrails,
+    selectedTrail,
+    bestTimeAttackScore: clampInt(obj.bestTimeAttackScore, 10000000),
     muted: Boolean(obj.muted),
     lifetimeStats: sanitizeStats(obj.lifetimeStats),
     claimedAchievements: sanitizeIdList(obj.claimedAchievements, VALID_ACHS, undefined, 30),
@@ -149,6 +187,8 @@ export function normalizeProgress(raw: unknown, fallbackName = 'Explorer'): Play
     claimedDailyQuests: isToday
       ? sanitizeIdList(obj.claimedDailyQuests, validDailyIds, undefined, 10)
       : [],
+    upgrades: sanitizeUpgrades(obj.upgrades),
+    loginStreak: sanitizeLoginStreak(obj.loginStreak),
   };
 }
 
@@ -167,12 +207,17 @@ export function serializeForCloud(progress: PlayerProgress): Record<string, unkn
     selectedVehicle: safe.selectedVehicle,
     unlockedVehicleSkins: safe.unlockedVehicleSkins,
     selectedVehicleSkin: safe.selectedVehicleSkin,
+    unlockedTrails: safe.unlockedTrails,
+    selectedTrail: safe.selectedTrail,
+    bestTimeAttackScore: safe.bestTimeAttackScore,
     muted: safe.muted,
     lifetimeStats: safe.lifetimeStats,
     claimedAchievements: safe.claimedAchievements,
     dailyDate: safe.dailyDate,
     dailyStats: safe.dailyStats,
     claimedDailyQuests: safe.claimedDailyQuests,
+    upgrades: safe.upgrades,
+    loginStreak: safe.loginStreak,
   };
 }
 
@@ -206,7 +251,7 @@ export function saveGuestProgress(progress: PlayerProgress): void {
   }
 }
 
-export type UnlockKind = 'outfit' | 'dino' | 'vehicle' | 'vehicleSkin';
+export type UnlockKind = 'outfit' | 'dino' | 'vehicle' | 'vehicleSkin' | 'trail';
 
 export function unlockItem(
   progress: PlayerProgress,
@@ -284,6 +329,30 @@ export function unlockItem(
       pointsBank: progress.pointsBank - skin.cost,
       unlockedVehicleSkins: [...progress.unlockedVehicleSkins, id],
       selectedVehicleSkin: id,
+    };
+  }
+
+  if (kind === 'trail') {
+    const trail = TRAIL_EFFECTS.find((t) => t.id === id);
+    if (!trail) return null;
+    if (progress.unlockedTrails.includes(id)) {
+      return { ...progress, selectedTrail: id };
+    }
+    if (payWith === 'amber') {
+      if (trail.amberCost <= 0 || progress.amberBank < trail.amberCost) return null;
+      return {
+        ...progress,
+        amberBank: progress.amberBank - trail.amberCost,
+        unlockedTrails: [...progress.unlockedTrails, id],
+        selectedTrail: id,
+      };
+    }
+    if (progress.pointsBank < trail.cost) return null;
+    return {
+      ...progress,
+      pointsBank: progress.pointsBank - trail.cost,
+      unlockedTrails: [...progress.unlockedTrails, id],
+      selectedTrail: id,
     };
   }
 
@@ -425,5 +494,58 @@ export function claimAchievement(
     unlockedOutfits,
     unlockedDinos,
     claimedAchievements: [...progress.claimedAchievements, achievementId],
+  };
+}
+
+export function purchaseUpgrade(
+  progress: PlayerProgress,
+  upgradeId: UpgradeId
+): PlayerProgress | null {
+  const currentLevel = progress.upgrades[upgradeId] ?? 0;
+  const cost = getNextUpgradeCost(upgradeId, currentLevel);
+  if (cost === null) return null;
+  if (progress.amberBank < cost) return null;
+  return {
+    ...progress,
+    amberBank: progress.amberBank - cost,
+    upgrades: {
+      ...progress.upgrades,
+      [upgradeId]: currentLevel + 1,
+    },
+  };
+}
+
+export function claimLoginStreak(
+  progress: PlayerProgress,
+  todayKey: string = getTodayDateKey()
+): { progress: PlayerProgress; pointsEarned: number; amberEarned: number; dayCount: number } | null {
+  const status = getStreakStatus(progress.loginStreak, todayKey);
+  if (status.claimedToday) return null;
+  return {
+    progress: {
+      ...progress,
+      pointsBank: Math.min(10000000, progress.pointsBank + status.reward.points),
+      amberBank: Math.min(1000000, progress.amberBank + status.reward.amber),
+      loginStreak: {
+        count: Math.min(3650, status.nextClaimCount),
+        lastClaimDate: todayKey,
+      },
+    },
+    pointsEarned: status.reward.points,
+    amberEarned: status.reward.amber,
+    dayCount: status.nextClaimCount,
+  };
+}
+
+export function spendPointsForBoosters(
+  progress: PlayerProgress,
+  boosters: readonly BoosterId[]
+): PlayerProgress | null {
+  const cost = getBoostersTotalCost(boosters);
+  if (cost <= 0) return progress;
+  if (progress.pointsBank < cost) return null;
+  return {
+    ...progress,
+    pointsBank: progress.pointsBank - cost,
   };
 }

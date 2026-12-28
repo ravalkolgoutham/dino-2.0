@@ -1,6 +1,77 @@
 import type { TerrainId } from './terrains';
 
-export type BiomeHazardKind = 'lava_geyser' | 'ice_patch';
+export type BiomeHazardKind = 'lava_geyser' | 'ice_patch' | 'spring_pad';
+
+export interface BiomeTrait {
+  id: TerrainId;
+  shortName: string;
+  tag: string;
+  accent: string;
+  starPointMult: number;
+  bonusAirStars: number;
+  springChance: number;
+}
+
+export const BIOME_TRAITS: Record<TerrainId, BiomeTrait> = {
+  canyon: {
+    id: 'canyon',
+    shortName: 'Canyon',
+    tag: 'Springs',
+    accent: '#F59E0B',
+    starPointMult: 1,
+    bonusAirStars: 0,
+    springChance: 0.65,
+  },
+  jungle: {
+    id: 'jungle',
+    shortName: 'Jungle',
+    tag: 'Rich Stars',
+    accent: '#22C55E',
+    starPointMult: 1,
+    bonusAirStars: 2,
+    springChance: 0.72,
+  },
+  volcano: {
+    id: 'volcano',
+    shortName: 'Volcano',
+    tag: 'Geysers',
+    accent: '#EF4444',
+    starPointMult: 1,
+    bonusAirStars: 0,
+    springChance: 0.28,
+  },
+  glacier: {
+    id: 'glacier',
+    shortName: 'Glacier',
+    tag: 'Ice Slides',
+    accent: '#38BDF8',
+    starPointMult: 1,
+    bonusAirStars: 0,
+    springChance: 0.26,
+  },
+  twilight: {
+    id: 'twilight',
+    shortName: 'Twilight',
+    tag: '2× Stars',
+    accent: '#C084FC',
+    starPointMult: 2,
+    bonusAirStars: 1,
+    springChance: 0.45,
+  },
+  christmas: {
+    id: 'christmas',
+    shortName: 'Wonderland',
+    tag: 'Gift Ice',
+    accent: '#F43F5E',
+    starPointMult: 2,
+    bonusAirStars: 2,
+    springChance: 0.34,
+  },
+};
+
+export function getBiomeTrait(terrainId: TerrainId): BiomeTrait {
+  return BIOME_TRAITS[terrainId] ?? BIOME_TRAITS.canyon;
+}
 
 export interface BiomeHazard {
   id: number;
@@ -59,15 +130,12 @@ export function getGeyserState(time: number, animOffset: number): GeyserState {
     const p = (cycleT - GEYSER_BUBBLE_END) / eruptSpan;
     let heightRatio = 1;
     if (p < 0.14) {
-      // Snappy upward blast
       const rise = p / 0.14;
       heightRatio = 0.22 + (1 - (1 - rise) * (1 - rise)) * 0.78;
     } else if (p > 0.82) {
-      // Quick settle back toward vent
       const fall = (1 - p) / 0.18;
       heightRatio = Math.max(0.2, fall);
     } else {
-      // Subtle pulsing magma crest
       heightRatio = 0.94 + Math.sin(p * Math.PI * 10) * 0.06;
     }
     return {
@@ -107,6 +175,16 @@ export function getGeyserHitbox(
   };
 }
 
+export function getSpringPadHitbox(hazard: BiomeHazard, groundY: number): HazardRect | null {
+  if (hazard.kind !== 'spring_pad') return null;
+  return {
+    x: hazard.x + 2,
+    y: groundY - hazard.height - 6,
+    w: Math.max(20, hazard.width - 4),
+    h: hazard.height + 8,
+  };
+}
+
 export function pickBiomeHazardKind(
   terrainId: TerrainId,
   score: number,
@@ -115,6 +193,10 @@ export function pickBiomeHazardKind(
 ): BiomeHazardKind | null {
   if (playTime < 6 && score < 160) {
     return null;
+  }
+  const trait = getBiomeTrait(terrainId);
+  if (rng() < trait.springChance) {
+    return 'spring_pad';
   }
   switch (terrainId) {
     case 'volcano':
@@ -125,13 +207,13 @@ export function pickBiomeHazardKind(
     case 'twilight':
       return rng() < 0.5 ? 'lava_geyser' : 'ice_patch';
     case 'jungle':
-      return rng() < 0.36 ? 'lava_geyser' : null;
+      return rng() < 0.4 ? 'spring_pad' : null;
     case 'canyon':
     default:
       if (score >= 240 || playTime > 9) {
-        return rng() < 0.52 ? 'lava_geyser' : null;
+        return rng() < 0.55 ? 'lava_geyser' : 'spring_pad';
       }
-      return null;
+      return 'spring_pad';
   }
 }
 
@@ -149,6 +231,19 @@ export function createBiomeHazard(
       x,
       width,
       height: 14,
+      animOffset: rng() * Math.PI * 2,
+      passed: false,
+      hit: false,
+      triggeredPop: false,
+    };
+  }
+  if (kind === 'spring_pad') {
+    return {
+      id,
+      kind,
+      x,
+      width: 66,
+      height: 24,
       animOffset: rng() * Math.PI * 2,
       passed: false,
       hit: false,

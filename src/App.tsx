@@ -2,7 +2,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CustomizeModal } from './components/CustomizeModal';
 import { GameOverModal } from './components/GameOverModal';
-import { HudOverlay } from './components/HudOverlay';
+import { HudOverlay, type TouchRipple } from './components/HudOverlay';
 import { PauseModal } from './components/PauseModal';
 import { QuestsModal, type QuestsModalTab } from './components/QuestsModal';
 import { TitleOverlay } from './components/TitleOverlay';
@@ -27,7 +27,13 @@ import {
   getOutfitById,
   getRideableById,
   getRideableSkinById,
+  getTrailById,
 } from './game/catalog';
+import {
+  openMysteryCrate,
+  randomizeLoadout,
+  type CrateOpenResult,
+} from './game/crates';
 import {
   createSeededRng,
   getDailyDateKey,
@@ -54,7 +60,6 @@ import {
   PREF_TUTORIAL_DONE_KEY,
   saveBoolPref,
 } from './game/input';
-import { loadGhostRun, saveGhostRun } from './game/mechanics';
 import {
   countClaimableRewards,
   mergeStats,
@@ -67,24 +72,34 @@ import {
   startNewRun,
   stepGame,
 } from './game/simulation';
-import { MILESTONE_REWARDS } from './game/milestones';
+import { MILESTONE_REWARDS, type MilestoneReward } from './game/milestones';
 import {
   claimAchievement,
   claimDailyQuest,
+  claimLoginStreak,
   getDefaultProgress,
   grantChristmasFirstSkins,
   grantMilestoneRewards,
   loadGuestProgress,
   normalizeProgress,
+  purchaseUpgrade,
   sanitizeDisplayName,
   saveGuestProgress,
   serializeForCloud,
+  spendPointsForBoosters,
   unlockItem,
   type PlayerProgress,
   type UnlockKind,
 } from './game/storage';
-import { CHRISTMAS_SCORE_THRESHOLD, getTerrainBlend } from './game/terrains';
-import { GAME_CONFIG, type GamePhase, type HudSnapshot } from './game/types';
+import {
+  TIME_ATTACK_DURATION,
+  type BoosterId,
+  type GameMode,
+} from './game/modes';
+import { getStreakStatus } from './game/streak';
+import { CHRISTMAS_SCORE_THRESHOLD, getTerrainBlend, getTerrainStatic, type TerrainId } from './game/terrains';
+import { GAME_CONFIG, type GamePhase, type HudSnapshot, type MilestoneBanner } from './game/types';
+import { getUpgradeBonuses, type UpgradeId } from './game/upgrades';
 
 function makeHudSnapshot(
   phase: GamePhase,
@@ -124,13 +139,24 @@ function makeHudSnapshot(
     vehicleMax: GAME_CONFIG.vehicleDuration,
     vehicleCooldown: 0,
     vehicleCooldownMax: GAME_CONFIG.vehicleCooldown,
+    vehicleWipeoutsLeft: 0,
     nearMissCount: 0,
+    shieldSmashes: 0,
+    ridesTriggered: 0,
+    playTimeSec: 0,
+    highestScoreBiome: 'Red Rock Canyon',
     terrainId: 'canyon',
     terrainName: 'Red Rock Canyon',
     isChristmas: false,
     isDaily: false,
     dailyBest: 0,
     isNewDailyBest: false,
+    mode: 'classic',
+    timeRemaining: TIME_ATTACK_DURATION,
+    timeUp: false,
+    slamCrushes: 0,
+    bestTimeAttackScore: 0,
+    isNewTimeAttackBest: false,
   };
 }
 
@@ -152,7 +178,9 @@ export default function App() {
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [questsOpen, setQuestsOpen] = useState(false);
   const [questsInitialTab, setQuestsInitialTab] = useState<QuestsModalTab>('daily');
-  const [milestoneToast, setMilestoneToast] = useState<string | null>(null);
+  const [milestoneBanner, setMilestoneBanner] = useState<MilestoneBanner | null>(null);
+  const [touchRipple, setTouchRipple] = useState<TouchRipple | null>(null);
+  const [unlockedMilestonesRun, setUnlockedMilestonesRun] = useState<MilestoneReward[]>([]);
   const [christmasStatus, setChristmasStatus] = useState<ChristmasFirstStatus>({
     claimed: false,
     winnerName: null,
@@ -173,6 +201,10 @@ export default function App() {
     loadVolumePref(PREF_AMBIENT_VOLUME_KEY, DEFAULT_AMBIENT_VOLUME)
   );
   const [dailyBest, setDailyBest] = useState<number>(() => loadDailyBest());
+  const [selectedMode, setSelectedMode] = useState<GameMode>('classic');
+  const [practiceBiome, setPracticeBiome] = useState<TerrainId>('glacier');
+  const [armedBoosters, setArmedBoosters] = useState<BoosterId[]>([]);
+  const [showMoveGuide, setShowMoveGuide] = useState(false);
   const [tutorialStep, setTutorialStep] = useState<'jump' | 'duck' | 'done' | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(() =>
     makeHudSnapshot('title', initialGuestRef.current!.bestScore)
@@ -196,6 +228,10 @@ export default function App() {
   });
   const skipNextSaveRef = useRef(true);
   const lastTerrainRef = useRef<string>('canyon');
+  const highestBiomeRef = useRef<string>('Red Rock Canyon');
+  const bannerIdRef = useRef(0);
+  const rippleIdRef = useRef(0);
+  const rippleTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const tutorialStepRef = useRef<'jump' | 'duck' | 'done' | null>(null);
   const tutorialTimerRef = useRef<number | null>(null);
@@ -214,21 +250,38 @@ export default function App() {
   const gameStateRef = useRef(createGameState(initialGuestRef.current.bestScore));
   const lastBankedRunRef = useRef(false);
   const lastRunPointsRef = useRef(0);
-  const gameModeRef = useRef<'classic' | 'daily'>('classic');
+  const gameModeRef = useRef<GameMode>('classic');
+  const practiceBiomeRef = useRef<TerrainId>('glacier');
+  const armedBoostersRef = useRef<BoosterId[]>([]);
+  const isNewTimeAttackBestRef = useRef(false);
   const dailyDateRef = useRef<string>(getDailyDateKey());
   const dailyRngRef = useRef<() => number>(Math.random);
   const dailyBestRef = useRef<number>(dailyBest);
   const isNewDailyBestRef = useRef(false);
 
-  const showMilestoneToast = useCallback((msg: string) => {
+  const showBanner = useCallback((banner: Omit<MilestoneBanner, 'id'>, durationMs = 3400) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
-    setMilestoneToast(msg);
+    bannerIdRef.current += 1;
+    setMilestoneBanner({ ...banner, id: bannerIdRef.current });
     toastTimerRef.current = window.setTimeout(() => {
       toastTimerRef.current = null;
-      setMilestoneToast(null);
-    }, 3400);
+      setMilestoneBanner(null);
+    }, durationMs);
+  }, []);
+
+  const triggerTouchRipple = useCallback((x: number, y: number) => {
+    if (gameStateRef.current.reducedMotion) return;
+    if (rippleTimerRef.current !== null) {
+      window.clearTimeout(rippleTimerRef.current);
+    }
+    rippleIdRef.current += 1;
+    setTouchRipple({ id: rippleIdRef.current, x, y });
+    rippleTimerRef.current = window.setTimeout(() => {
+      rippleTimerRef.current = null;
+      setTouchRipple(null);
+    }, 390);
   }, []);
 
   const inputRef = useRef({
@@ -242,8 +295,9 @@ export default function App() {
 
   const lastHudKeyRef = useRef('');
 
-  const claimableCount = useMemo(
-    () =>
+  const claimableCount = useMemo(() => {
+    const streakReady = getStreakStatus(progress.loginStreak, progress.dailyDate).claimedToday ? 0 : 1;
+    return (
       countClaimableRewards(
         progress.dailyDate,
         progress.dailyStats,
@@ -251,9 +305,9 @@ export default function App() {
         progress.lifetimeStats,
         progress.claimedAchievements,
         progress.unlockedOutfits.length + progress.unlockedDinos.length
-      ),
-    [progress]
-  );
+      ) + streakReady
+    );
+  }, [progress]);
 
   useEffect(() => {
     progressRef.current = progress;
@@ -495,7 +549,7 @@ export default function App() {
 
   const pushHudIfChanged = useCallback(() => {
     const s = gameStateRef.current;
-    const terrain = getTerrainBlend(s.score);
+    const terrain = s.forcedTerrain ? getTerrainStatic(s.forcedTerrain) : getTerrainBlend(s.score);
     const countdownNumber =
       s.phase === 'playing' && s.countdownTimer > 0
         ? Math.min(3, Math.ceil(s.countdownTimer / 0.58))
@@ -523,11 +577,17 @@ export default function App() {
       Math.ceil(s.rideTimer * 10),
       Math.ceil(s.vehicleTimer * 10),
       Math.ceil(s.vehicleCooldown),
+      s.vehicleWipeoutsLeft,
       s.nearMissCount,
+      s.slamCrushes,
       terrain.currentId,
-      gameModeRef.current,
+      s.mode,
+      Math.ceil(s.timeRemaining),
+      s.timeUp ? 1 : 0,
       dailyBestRef.current,
       isNewDailyBestRef.current ? 1 : 0,
+      progressRef.current.bestTimeAttackScore,
+      isNewTimeAttackBestRef.current ? 1 : 0,
     ].join('|');
 
     if (key === lastHudKeyRef.current) return;
@@ -536,12 +596,26 @@ export default function App() {
     // Announce terrain transitions during active gameplay
     if (s.phase === 'playing' && terrain.currentId !== lastTerrainRef.current) {
       lastTerrainRef.current = terrain.currentId;
+      highestBiomeRef.current = terrain.name;
       if (terrain.currentId === 'christmas') {
-        showMilestoneToast('Christmas Wonderland unlocked!');
+        showBanner({
+          kind: 'christmas',
+          title: 'Christmas Wonderland!',
+          subtitle: '10,000-pt winter biome reached',
+          accent: '#FFD166',
+        });
       } else {
-        showMilestoneToast(`Entering ${terrain.name}`);
+        showBanner({
+          kind: 'biome',
+          title: terrain.name,
+          subtitle: 'New biome entered',
+          accent: terrain.palette.mesaMain,
+        }, 2800);
       }
     }
+
+    const upg = getUpgradeBonuses(progressRef.current.upgrades);
+    const activeVeh = getRideableById(s.vehicleId);
 
     setHud({
       phase: s.phase,
@@ -560,11 +634,11 @@ export default function App() {
       multiplierTimer: s.multiplierTimer,
       multiplierMax: GAME_CONFIG.multiplierDuration,
       shieldTimer: s.shieldTimer,
-      shieldMax: GAME_CONFIG.shieldDuration,
+      shieldMax: GAME_CONFIG.shieldDuration + upg.shieldDurationBonus,
       magnetTimer: s.magnetTimer,
-      magnetMax: GAME_CONFIG.magnetDuration,
+      magnetMax: GAME_CONFIG.magnetDuration + upg.magnetDurationBonus,
       rocketTimer: s.rocketTimer,
-      rocketMax: GAME_CONFIG.rocketDuration,
+      rocketMax: GAME_CONFIG.rocketDuration + upg.rocketDurationBonus,
       slowMoTimer: s.slowMoTimer,
       slowMoMax: GAME_CONFIG.slowMoDuration,
       rageMeter: s.rageMeter,
@@ -573,28 +647,54 @@ export default function App() {
       rideTimer: s.rideTimer,
       rideMax: GAME_CONFIG.rideDuration,
       vehicleTimer: s.vehicleTimer,
-      vehicleMax: GAME_CONFIG.vehicleDuration,
+      vehicleMax: activeVeh.perk.duration + upg.rideDurationBonus,
       vehicleCooldown: s.vehicleCooldown,
-      vehicleCooldownMax: GAME_CONFIG.vehicleCooldown,
+      vehicleCooldownMax: Math.max(3.5, activeVeh.perk.cooldown - upg.rideCooldownReduction),
+      vehicleWipeoutsLeft: s.vehicleWipeoutsLeft,
       nearMissCount: s.nearMissCount,
+      shieldSmashes: s.shieldSmashes,
+      ridesTriggered: s.ridesTriggered,
+      playTimeSec: s.playTime,
+      highestScoreBiome: highestBiomeRef.current,
       terrainId: terrain.currentId,
       terrainName: terrain.name,
       isChristmas: terrain.isChristmas,
-      isDaily: gameModeRef.current === 'daily',
+      isDaily: s.mode === 'daily',
       dailyBest: dailyBestRef.current,
       isNewDailyBest: isNewDailyBestRef.current,
+      mode: s.mode,
+      timeRemaining: s.timeRemaining,
+      timeUp: s.timeUp,
+      slamCrushes: s.slamCrushes,
+      bestTimeAttackScore: progressRef.current.bestTimeAttackScore,
+      isNewTimeAttackBest: isNewTimeAttackBestRef.current,
     });
-  }, [showMilestoneToast]);
+  }, [showBanner]);
 
   const startRunWithMode = useCallback(
-    (mode: 'classic' | 'daily') => {
+    (mode: GameMode, consumeBoosters = false) => {
       gameAudio.unlock();
       clearInputs();
       setCustomizeOpen(false);
       setQuestsOpen(false);
-      setMilestoneToast(null);
+      setMilestoneBanner(null);
+      setUnlockedMilestonesRun([]);
       gameModeRef.current = mode;
       isNewDailyBestRef.current = false;
+      isNewTimeAttackBestRef.current = false;
+
+      let runBoosters: BoosterId[] = [];
+      const upg = getUpgradeBonuses(progressRef.current.upgrades);
+      if (consumeBoosters && mode !== 'daily' && armedBoostersRef.current.length > 0) {
+        const afterSpend = spendPointsForBoosters(progressRef.current, armedBoostersRef.current);
+        if (afterSpend) {
+          runBoosters = [...armedBoostersRef.current];
+          setProgress(afterSpend);
+        }
+        armedBoostersRef.current = [];
+        setArmedBoosters([]);
+      }
+
       if (mode === 'daily') {
         const today = getDailyDateKey();
         dailyDateRef.current = today;
@@ -605,7 +705,10 @@ export default function App() {
       } else {
         dailyRngRef.current = Math.random;
       }
-      lastTerrainRef.current = 'canyon';
+
+      const startTerrain = mode === 'practice' ? practiceBiomeRef.current : 'canyon';
+      lastTerrainRef.current = startTerrain;
+      highestBiomeRef.current = getTerrainStatic(startTerrain).name;
       christmasClaimAttemptedRef.current = false;
       milestoneCheckedRef.current = new Set();
       lastBankedRunRef.current = false;
@@ -620,7 +723,12 @@ export default function App() {
       setTutorialStep(nextTut);
       gameStateRef.current.bestScore = progressRef.current.bestScore;
       gameStateRef.current.reducedShake = reducedShake;
-      startNewRun(gameStateRef.current);
+      startNewRun(gameStateRef.current, GAME_CONFIG, {
+        mode,
+        forcedTerrain: mode === 'practice' ? practiceBiomeRef.current : null,
+        boosters: runBoosters,
+        upgradeBonuses: upg,
+      });
       syncBodyState('playing');
       if (!progressRef.current.muted) {
         gameAudio.startMusic();
@@ -633,16 +741,49 @@ export default function App() {
     [clearInputs, pushHudIfChanged, reducedShake, syncBodyState]
   );
 
+  const handleSelectMode = useCallback((mode: GameMode) => {
+    gameAudio.playUiClick();
+    setSelectedMode(mode);
+  }, []);
+
+  const handleSelectPracticeBiome = useCallback((biome: TerrainId) => {
+    gameAudio.playUiClick();
+    practiceBiomeRef.current = biome;
+    setPracticeBiome(biome);
+  }, []);
+
+  const handleToggleBooster = useCallback((id: BoosterId) => {
+    gameAudio.playUiClick();
+    setArmedBoosters((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      armedBoostersRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleShowMoveGuide = useCallback(() => {
+    gameAudio.playUiClick();
+    setShowMoveGuide(true);
+    saveBoolPref(PREF_TUTORIAL_DONE_KEY, false);
+    showBanner({
+      kind: 'biome',
+      title: 'Move Guide Ready!',
+      subtitle: '↑ / Tap Jump · ↓ Duck · Air ↓ Slam · ↑+↓ Ride',
+      accent: '#FFD166',
+    }, 3000);
+  }, [showBanner]);
+
   const handleStart = useCallback(() => {
-    startRunWithMode('classic');
-  }, [startRunWithMode]);
+    const modeToLaunch = selectedMode === 'daily' ? 'classic' : selectedMode;
+    startRunWithMode(modeToLaunch, true);
+  }, [selectedMode, startRunWithMode]);
 
   const handleStartDaily = useCallback(() => {
-    startRunWithMode('daily');
+    startRunWithMode('daily', false);
   }, [startRunWithMode]);
 
   const handleRestartCurrent = useCallback(() => {
-    startRunWithMode(gameModeRef.current);
+    startRunWithMode(gameModeRef.current, false);
   }, [startRunWithMode]);
 
   const handleTogglePause = useCallback(() => {
@@ -675,10 +816,8 @@ export default function App() {
     isNewDailyBestRef.current = false;
     const s = gameStateRef.current;
     const prevShake = s.reducedShake;
-    const prevGhost = s.bestGhost;
     const fresh = createGameState(progressRef.current.bestScore, s.reducedMotion);
     fresh.reducedShake = prevShake;
-    fresh.bestGhost = prevGhost;
     Object.assign(s, fresh);
     tutorialStepRef.current = null;
     setTutorialStep(null);
@@ -777,6 +916,21 @@ export default function App() {
     []
   );
 
+  const handleOpenCrate = useCallback((payWith: 'points' | 'amber'): CrateOpenResult | null => {
+    gameAudio.unlock();
+    const res = openMysteryCrate(progressRef.current, payWith);
+    if (!res) return null;
+    progressRef.current = res.progress;
+    setProgress(res.progress);
+    return res;
+  }, []);
+
+  const handleRandomizeLoadout = useCallback(() => {
+    gameAudio.unlock();
+    gameAudio.playUiClick();
+    setProgress((prev) => randomizeLoadout(prev));
+  }, []);
+
   const handleClaimDaily = useCallback((questId: string) => {
     gameAudio.unlock();
     setProgress((prev) => {
@@ -785,6 +939,25 @@ export default function App() {
       gameAudio.playUnlock();
       return next;
     });
+  }, []);
+
+  const handlePurchaseUpgrade = useCallback((upgradeId: UpgradeId) => {
+    gameAudio.unlock();
+    setProgress((prev) => {
+      const next = purchaseUpgrade(prev, upgradeId);
+      if (!next) return prev;
+      gameAudio.playUnlock();
+      return next;
+    });
+  }, []);
+
+  const handleClaimStreak = useCallback(() => {
+    gameAudio.unlock();
+    const res = claimLoginStreak(progressRef.current, getDailyDateKey());
+    if (!res) return;
+    gameAudio.playUnlock();
+    progressRef.current = res.progress;
+    setProgress(res.progress);
   }, []);
 
   const handleClaimAchievement = useCallback((achievementId: string) => {
@@ -821,6 +994,11 @@ export default function App() {
     gameAudio.unlock();
     const s = gameStateRef.current;
     if (s.phase !== 'playing') return;
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      // Ignore unsupported vibration
+    }
     inputRef.current.vehicleTrigger = true;
   }, []);
 
@@ -934,7 +1112,6 @@ export default function App() {
 
     const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     gameStateRef.current.reducedMotion = Boolean(motionQuery?.matches);
-    gameStateRef.current.bestGhost = loadGhostRun();
     const onMotionChange = (ev: MediaQueryListEvent) => {
       gameStateRef.current.reducedMotion = ev.matches;
     };
@@ -981,6 +1158,9 @@ export default function App() {
       const inp = inputRef.current;
 
       if (!modalOpenRef.current) {
+        const activeEquippedVehicle = getRideableById(progressRef.current.selectedVehicle);
+        const activeUpgradeBonuses = getUpgradeBonuses(progressRef.current.upgrades);
+        const activeTrail = getTrailById(progressRef.current.selectedTrail);
         stepGame(
           s,
           dt,
@@ -991,7 +1171,11 @@ export default function App() {
             duckJustPressed: inp.duckJustPressed,
             vehicleTrigger: inp.vehicleTrigger,
           },
-          gameModeRef.current === 'daily' ? dailyRngRef.current : Math.random
+          gameModeRef.current === 'daily' ? dailyRngRef.current : Math.random,
+          GAME_CONFIG,
+          activeEquippedVehicle,
+          activeUpgradeBonuses,
+          activeTrail
         );
 
         inp.jumpJustPressed = false;
@@ -1000,7 +1184,7 @@ export default function App() {
 
         gameAudio.setMusicIntensity(s.dino.closeness, s.rideTimer > 0, s.rageMeter);
         if (s.phase === 'playing') {
-          const terrain = getTerrainBlend(s.score);
+          const terrain = s.forcedTerrain ? getTerrainStatic(s.forcedTerrain) : getTerrainBlend(s.score);
           const weather = getWeatherState(s.elapsedTime, terrain.currentId);
           gameAudio.setAmbientEnvironment(weather.kind, weather.intensity, terrain.currentId);
         }
@@ -1018,10 +1202,26 @@ export default function App() {
               if (res.unlocked.length > 0) {
                 gameAudio.playUnlock();
                 setProgress(res.progress);
+                setUnlockedMilestonesRun((prev) => {
+                  const seen = new Set(prev.map((m) => m.id));
+                  const fresh = res.unlocked.filter((m) => !seen.has(m.id));
+                  return fresh.length > 0 ? [...prev, ...fresh] : prev;
+                });
                 const latest = res.unlocked[res.unlocked.length - 1];
-                showMilestoneToast(
-                  `${latest.score.toLocaleString()} pts! Unlocked ${latest.rewardName} (+${latest.bonusPoints} pts, +${latest.bonusAmber} Amber)`
-                );
+                const skin =
+                  latest.rewardKind === 'outfit'
+                    ? getOutfitById(latest.rewardId)
+                    : getDinoSkinById(latest.rewardId);
+                const swatches =
+                  'tunic' in skin
+                    ? [skin.tunic, skin.accent]
+                    : [skin.body, skin.crest];
+                showBanner({
+                  kind: 'unlock',
+                  title: `Unlocked ${latest.rewardName}!`,
+                  subtitle: `${latest.score.toLocaleString()} pts · +${latest.bonusPoints} pts · +${latest.bonusAmber} ★`,
+                  swatches,
+                }, 4200);
               }
             }
           }
@@ -1044,16 +1244,36 @@ export default function App() {
                 if (won || status.isMe) {
                   gameAudio.playUnlock();
                   setProgress((prev) => grantChristmasFirstSkins(prev));
-                  showMilestoneToast('1st to 10,000! Exclusive Christmas skins unlocked!');
+                  showBanner({
+                    kind: 'christmas',
+                    title: '1st to 10,000 pts!',
+                    subtitle: 'Exclusive Christmas skins unlocked!',
+                    accent: '#FFD166',
+                  }, 4800);
                 } else {
-                  showMilestoneToast('Christmas Wonderland! Skins already claimed.');
+                  showBanner({
+                    kind: 'christmas',
+                    title: 'Christmas Wonderland!',
+                    subtitle: `Exclusive skins won by ${status.winnerName}`,
+                    accent: '#FFD166',
+                  }, 4000);
                 }
               })
               .catch(() => {
-                showMilestoneToast('Christmas Wonderland reached!');
+                showBanner({
+                  kind: 'christmas',
+                  title: 'Christmas Wonderland!',
+                  subtitle: '10,000 pts reached!',
+                  accent: '#FFD166',
+                });
               });
           } else {
-            showMilestoneToast('Christmas Wonderland! Sign in to claim First-to-10,000!');
+            showBanner({
+              kind: 'christmas',
+              title: 'Christmas Wonderland!',
+              subtitle: 'Sign in to claim First-to-10,000 skins',
+              accent: '#FFD166',
+            });
           }
         }
 
@@ -1062,13 +1282,11 @@ export default function App() {
           lastBankedRunRef.current = true;
           gameAudio.stopMusic();
           gameAudio.stopAmbient();
-          if (s.ghostUpdated && s.bestGhost) {
-            saveGhostRun(s.bestGhost);
-            s.ghostUpdated = false;
-          }
           const earned = Math.max(0, Math.floor(s.score));
           const currentUser = activeUserRef.current;
-          if (currentUser && currentUser.emailVerified && earned > 0) {
+          const isCompetitiveMode =
+            gameModeRef.current === 'classic' || gameModeRef.current === 'daily';
+          if (isCompetitiveMode && currentUser && currentUser.emailVerified && earned > 0) {
             const safeName = sanitizeDisplayName(currentUser.displayName || 'Explorer');
             void submitAllTimeLeaderboardEntry(
               currentUser.uid,
@@ -1082,6 +1300,9 @@ export default function App() {
                 extractFirebaseErrorCode(err) || 'unknown'
               );
             });
+          }
+          if (gameModeRef.current === 'timeattack' && earned > progressRef.current.bestTimeAttackScore) {
+            isNewTimeAttackBestRef.current = true;
           }
           if (gameModeRef.current === 'daily') {
             const beatDaily = saveDailyBest(dailyDateRef.current, earned);
@@ -1132,9 +1353,17 @@ export default function App() {
           };
 
           setProgress((prev) => {
+            const nextBestTimeAttack =
+              gameModeRef.current === 'timeattack'
+                ? Math.max(prev.bestTimeAttackScore, earned)
+                : prev.bestTimeAttackScore;
             const updated: PlayerProgress = {
               ...prev,
-              bestScore: Math.max(prev.bestScore, earned),
+              bestScore:
+                gameModeRef.current === 'classic' || gameModeRef.current === 'daily'
+                  ? Math.max(prev.bestScore, earned)
+                  : prev.bestScore,
+              bestTimeAttackScore: nextBestTimeAttack,
               pointsBank: Math.min(10000000, prev.pointsBank + earned),
               amberBank: Math.min(1000000, prev.amberBank + s.amberCollected),
               lifetimeStats: mergeStats(prev.lifetimeStats, runDelta),
@@ -1189,6 +1418,9 @@ export default function App() {
       if (swipeDuckTimerRef.current !== null) {
         window.clearTimeout(swipeDuckTimerRef.current);
       }
+      if (rippleTimerRef.current !== null) {
+        window.clearTimeout(rippleTimerRef.current);
+      }
     };
   }, [pushHudIfChanged, syncBodyState]);
 
@@ -1215,6 +1447,7 @@ export default function App() {
       handleTouchJump();
       return;
     }
+    triggerTouchRipple(e.clientX, e.clientY);
     gestureRef.current = {
       x: e.clientX,
       y: e.clientY,
@@ -1288,6 +1521,7 @@ export default function App() {
         <TitleOverlay
           bestScore={progress.bestScore}
           dailyBest={dailyBest}
+          bestTimeAttackScore={progress.bestTimeAttackScore}
           pointsBank={progress.pointsBank}
           amberBank={progress.amberBank}
           claimableCount={claimableCount}
@@ -1299,6 +1533,12 @@ export default function App() {
           christmasStatus={christmasStatus}
           authLoading={authLoading}
           authError={authError}
+          selectedMode={selectedMode}
+          practiceBiome={practiceBiome}
+          armedBoosters={armedBoosters}
+          onSelectMode={handleSelectMode}
+          onSelectPracticeBiome={handleSelectPracticeBiome}
+          onToggleBooster={handleToggleBooster}
           onStart={handleStart}
           onStartDaily={handleStartDaily}
           onOpenCustomize={() => {
@@ -1310,6 +1550,8 @@ export default function App() {
             setQuestsInitialTab('daily');
             setQuestsOpen(true);
           }}
+          onRandomize={handleRandomizeLoadout}
+          onShowMoveGuide={handleShowMoveGuide}
           onToggleMute={handleToggleMute}
           onChangeSfxVolume={handleChangeSfxVolume}
           onChangeMusicVolume={handleChangeMusicVolume}
@@ -1326,8 +1568,16 @@ export default function App() {
           hud={hud}
           muted={progress.muted}
           isDuckHeld={isDuckHeldUI}
-          milestoneToast={milestoneToast}
+          milestoneBanner={milestoneBanner}
           tutorialStep={tutorialStep}
+          showMoveGuide={showMoveGuide}
+          onDismissMoveGuide={() => {
+            setShowMoveGuide(false);
+            setTutorialStep(null);
+            tutorialStepRef.current = null;
+            saveBoolPref(PREF_TUTORIAL_DONE_KEY, true);
+          }}
+          touchRipple={touchRipple}
           onToggleMute={handleToggleMute}
           onTogglePause={handleTogglePause}
           onRestart={handleRestartCurrent}
@@ -1363,6 +1613,7 @@ export default function App() {
           pointsBank={progress.pointsBank}
           amberBank={progress.amberBank}
           claimableCount={claimableCount}
+          unlockedMilestones={unlockedMilestonesRun}
           onPlayAgain={handleRestartCurrent}
           onOpenCustomize={() => {
             gameAudio.playUiClick();
@@ -1387,6 +1638,9 @@ export default function App() {
           progress={progress}
           christmasStatus={christmasStatus}
           onSelectOrUnlock={handleSelectOrUnlock}
+          onOpenCrate={handleOpenCrate}
+          onPurchaseUpgrade={handlePurchaseUpgrade}
+          onRandomize={handleRandomizeLoadout}
           onClose={() => {
             gameAudio.playUiClick();
             setCustomizeOpen(false);
@@ -1406,6 +1660,7 @@ export default function App() {
           onPlayDaily={handleStartDaily}
           onClaimDaily={handleClaimDaily}
           onClaimAchievement={handleClaimAchievement}
+          onClaimStreak={handleClaimStreak}
           onClose={() => {
             gameAudio.playUiClick();
             setQuestsOpen(false);

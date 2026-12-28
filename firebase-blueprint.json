@@ -74,6 +74,21 @@
           "maxLength": 32,
           "pattern": "^[a-z0-9_\\-]+$"
         },
+        "unlockedTrails": {
+          "type": "array",
+          "description": "Optional bounded list of unlocked running trail effect IDs."
+        },
+        "selectedTrail": {
+          "type": "string",
+          "description": "Optional ID of currently equipped running trail effect.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_\\-]+$"
+        },
+        "bestTimeAttackScore": {
+          "type": "integer",
+          "description": "Optional highest score achieved in 60s Time Attack mode."
+        },
         "muted": {
           "type": "boolean",
           "description": "Sound effects mute toggle."
@@ -100,6 +115,14 @@
         "claimedDailyQuests": {
           "type": "array",
           "description": "IDs of daily quests claimed today."
+        },
+        "upgrades": {
+          "type": "object",
+          "description": "Optional permanent star upgrade levels (magnet, shield, rocket, ride) bounded 0..5."
+        },
+        "loginStreak": {
+          "type": "object",
+          "description": "Optional daily login streak counter and last claim YYYY-MM-DD date."
         },
         "createdAt": {
           "type": "string",

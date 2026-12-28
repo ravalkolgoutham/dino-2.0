@@ -15,7 +15,8 @@ import {
   getDailyQuestsForDate,
 } from '../game/quests';
 import type { PlayerProgress } from '../game/storage';
-import { AmberIcon, UserIcon } from './GameIcons';
+import { getStreakStatus, STREAK_REWARDS } from '../game/streak';
+import { AmberIcon, FlameIcon, UserIcon } from './GameIcons';
 
 export type QuestsModalTab = 'daily' | 'achievements' | 'milestones' | 'leaderboard';
 
@@ -29,6 +30,7 @@ interface QuestsModalProps {
   onPlayDaily?: () => void;
   onClaimDaily: (questId: string) => void;
   onClaimAchievement: (achievementId: string) => void;
+  onClaimStreak?: () => void;
   onClose: () => void;
 }
 
@@ -42,6 +44,7 @@ export function QuestsModal({
   onPlayDaily,
   onClaimDaily,
   onClaimAchievement,
+  onClaimStreak,
   onClose,
 }: QuestsModalProps) {
   const [tab, setTab] = useState<QuestsModalTab>(initialTab);
@@ -51,6 +54,7 @@ export function QuestsModal({
   const [lbError, setLbError] = useState<string | null>(null);
   const todayKey = getDailyDateKey();
   const todayQuests = getDailyQuestsForDate(progress.dailyDate);
+  const streakStatus = getStreakStatus(progress.loginStreak, todayKey);
   const unlockedCosmetics = progress.unlockedOutfits.length + progress.unlockedDinos.length;
 
   useEffect(() => {
@@ -102,9 +106,10 @@ export function QuestsModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const dailyReady = todayQuests.filter(
-    (q) => !progress.claimedDailyQuests.includes(q.id) && progress.dailyStats[q.statKey] >= q.target
-  ).length;
+  const dailyReady =
+    todayQuests.filter(
+      (q) => !progress.claimedDailyQuests.includes(q.id) && progress.dailyStats[q.statKey] >= q.target
+    ).length + (streakStatus.claimedToday ? 0 : 1);
 
   const achReady = ACHIEVEMENTS.filter((a) => {
     const val = getAchievementProgress(a, progress.lifetimeStats, unlockedCosmetics);
@@ -122,11 +127,8 @@ export function QuestsModal({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 id="quests-title" className="font-display text-2xl font-bold text-[#2B1B14] sm:text-3xl">
-              Quests & Achievements
+              Quests
             </h2>
-            <p className="text-xs font-bold text-[#6E4C3B] sm:text-sm">
-              Complete run challenges to earn bonus points and amber.
-            </p>
           </div>
           <div className="flex items-center gap-2 rounded-xl border-2 border-[#2B1B14] bg-[#FFEBC2] px-3 py-1.5 font-display text-sm font-bold text-[#2B1B14] tabular-nums sm:text-base">
             <span>{Math.round(progress.pointsBank)} pts</span>
@@ -235,13 +237,11 @@ export function QuestsModal({
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[#2B1B14]/20 bg-[#EAF2F8] px-3.5 py-2.5">
                 <div>
                   <div className="font-display text-sm font-bold text-[#2B1B14] sm:text-base">
-                    {lbScope === 'daily' ? 'Daily Canyon Global Top 25' : 'All-Time Global Top 25'}
+                    {lbScope === 'daily' ? 'Daily Top 25' : 'All-Time Top 25'}
                   </div>
-                  <div className="text-xs font-bold text-[#3D5B70]">
-                    {lbScope === 'daily'
-                      ? `Date: ${todayKey} · Shared canyon layout`
-                      : 'Highest personal scores across all Canyon Dash runs'}
-                  </div>
+                  {lbScope === 'daily' && (
+                    <div className="text-xs font-bold text-[#3D5B70]">{todayKey}</div>
+                  )}
                 </div>
                 {lbScope === 'daily' && onPlayDaily && (
                   <button
@@ -257,9 +257,7 @@ export function QuestsModal({
               {!currentUid ? (
                 <div className="flex flex-col items-center gap-3 rounded-2xl border-[2.5px] border-[#2B1B14] bg-[#FFFBF2] px-4 py-6 text-center">
                   <p className="max-w-sm text-sm font-extrabold text-[#2B1B14]">
-                    {lbScope === 'daily'
-                      ? 'Sign in with Google to view today’s live Daily Canyon rankings and post your best score.'
-                      : 'Sign in with Google to view the All-Time Global leaderboard and lock in your personal record.'}
+                    {lbScope === 'daily' ? 'Sign in for Daily rankings.' : 'Sign in for Global rankings.'}
                   </p>
                   {onSignIn && (
                     <button
@@ -269,7 +267,7 @@ export function QuestsModal({
                       className="comic-button-secondary font-display flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold"
                     >
                       <UserIcon className="h-4 w-4" />
-                      <span>{authLoading ? 'Signing in...' : 'Sign in with Google'}</span>
+                      <span>{authLoading ? 'Signing in...' : 'Sign in'}</span>
                     </button>
                   )}
                 </div>
@@ -441,7 +439,75 @@ export function QuestsModal({
               </div>
             </>
           ) : tab === 'daily'
-            ? todayQuests.map((q) => {
+            ? (
+              <>
+                {/* 7-Day Escalating Daily Login Streak Card */}
+                <div className="rounded-2xl border-[2.5px] border-[#2B1B14] bg-[#FFF0CC] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 border-[#2B1B14] bg-[#FFD166]">
+                        <FlameIcon className="h-5 w-5" />
+                      </span>
+                      <div className="leading-tight">
+                        <div className="font-display text-sm font-bold text-[#2B1B14] sm:text-base">
+                          Daily Streak: {streakStatus.effectiveCount} day{streakStatus.effectiveCount === 1 ? '' : 's'}
+                        </div>
+                        <div className="text-[11px] font-bold text-[#6E4C3B]">
+                          {streakStatus.claimedToday
+                            ? 'Reward claimed! Come back tomorrow to keep it going.'
+                            : streakStatus.continuing
+                              ? `Day ${streakStatus.rewardDay} bonus ready (+${streakStatus.reward.points} pts, +${streakStatus.reward.amber} stars)`
+                              : `Start your streak for +${streakStatus.reward.points} pts & +${streakStatus.reward.amber} stars!`}
+                        </div>
+                      </div>
+                    </div>
+
+                    {streakStatus.claimedToday ? (
+                      <span className="font-display text-xs font-bold text-[#186A5E] whitespace-nowrap">
+                        ✓ Claimed
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onClaimStreak?.()}
+                        className="comic-button-primary font-display cursor-pointer rounded-xl px-3.5 py-1.5 text-xs font-bold whitespace-nowrap sm:text-sm"
+                      >
+                        Claim Day {streakStatus.rewardDay}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-2.5 grid grid-cols-7 gap-1">
+                    {STREAK_REWARDS.map((r) => {
+                      const claimed =
+                        streakStatus.claimedToday
+                          ? r.day <= streakStatus.rewardDay
+                          : r.day < streakStatus.rewardDay;
+                      const isToday = r.day === streakStatus.rewardDay && !streakStatus.claimedToday;
+                      return (
+                        <div
+                          key={r.day}
+                          className={`flex flex-col items-center rounded-xl border-2 px-1 py-1.5 text-center leading-tight tabular-nums ${
+                            claimed
+                              ? 'border-[#186A5E] bg-[#DDF5F0] text-[#186A5E]'
+                              : isToday
+                                ? 'border-[#2B1B14] bg-[#FFD166] text-[#2B1B14] shadow-[0_2px_0_#2B1B14]'
+                                : r.isMega
+                                  ? 'border-[#B45309] bg-[#FEF3C7] text-[#92400E]'
+                                  : 'border-[#2B1B14]/25 bg-[#FFFBF2] text-[#6E4C3B]'
+                          }`}
+                        >
+                          <span className="text-[9px] font-extrabold uppercase">D{r.day}</span>
+                          <span className="mt-0.5 inline-flex items-center gap-0.5 font-display text-[11px] font-bold">
+                            {claimed ? '✓' : r.amber}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {todayQuests.map((q) => {
                 const current = Math.min(q.target, progress.dailyStats[q.statKey]);
                 const pct = Math.min(100, (current / q.target) * 100);
                 const claimed = progress.claimedDailyQuests.includes(q.id);
@@ -498,7 +564,9 @@ export function QuestsModal({
                     )}
                   </div>
                 );
-              })
+              })}
+              </>
+            )
             : ACHIEVEMENTS.map((a) => {
                 const rawVal = getAchievementProgress(a, progress.lifetimeStats, unlockedCosmetics);
                 const current = Math.min(a.target, rawVal);

@@ -1,8 +1,8 @@
 import { getTimeOfDayLighting, getWeatherState, type WeatherState } from './atmosphere';
 import type { DinoSkin, RideableItem, RideableSkin, RunnerOutfit } from './catalog';
-import { getGeyserState, type BiomeHazard } from './hazards';
-import { sampleGhostFrame, type RouteSegment, type Shockwave } from './mechanics';
-import { getTerrainBlend, type TerrainId, type TerrainPalette } from './terrains';
+import { getBiomeTrait, getGeyserState, type BiomeHazard } from './hazards';
+import type { RouteSegment, Shockwave } from './mechanics';
+import { getTerrainBlend, getTerrainStatic, type TerrainId, type TerrainPalette } from './terrains';
 import {
   GAME_CONFIG,
   type Collectible,
@@ -2280,7 +2280,9 @@ export function renderGame(
       : viewportH * 0.81;
   const offsetY = desiredGroundScreenY - groundY * scale;
 
-  const terrain = getTerrainBlend(state.score);
+  const terrain = state.forcedTerrain
+    ? getTerrainStatic(state.forcedTerrain)
+    : getTerrainBlend(state.score);
   const pal = terrain.palette;
   const lighting = getTimeOfDayLighting(state.elapsedTime);
   const weather = getWeatherState(state.elapsedTime, terrain.currentId);
@@ -2611,10 +2613,12 @@ export function renderGame(
     drawRouteSegment(ctx, route, groundY, state.elapsedTime);
   }
 
-  // 7c. Interactive Ice Slide patches drawn flush onto the running track beneath characters
+  // 7c. Interactive Ice Slide patches & Bouncy Spring Pads flush on the track
   for (const haz of state.hazards) {
     if (haz.kind === 'ice_patch') {
-      drawIcePatch(ctx, haz, groundY, state.elapsedTime);
+      drawIcePatch(ctx, haz, groundY, state.elapsedTime, terrain.isChristmas);
+    } else if (haz.kind === 'spring_pad') {
+      drawSpringPad(ctx, haz, groundY, state.elapsedTime, terrain.currentId);
     }
   }
 
@@ -2641,48 +2645,6 @@ export function renderGame(
   for (const item of state.pickups) {
     if (!item.collected) {
       drawCollectible(ctx, item, groundY, state.elapsedTime);
-    }
-  }
-
-  // 9b. Ghost Rival (personal best run racing ahead as a soft translucent runner!)
-  if (state.phase === 'playing' && state.bestGhost && state.countdownTimer <= 0) {
-    const ghostFrame = sampleGhostFrame(state.bestGhost, state.playTime);
-    if (ghostFrame.active) {
-      const ghostX = state.player.x + 62;
-      drawRunner(
-        ctx,
-        ghostX,
-        groundY,
-        ghostFrame.yOffset,
-        state.player.runCycle * 1.03,
-        ghostFrame.yOffset <= 2,
-        ghostFrame.isDucking,
-        1,
-        1,
-        {
-          ...outfit,
-          skin: '#D6F6FF',
-          hair: '#5ECFE8',
-          tunic: '#7CE8FF',
-          vest: '#3FA7C4',
-          shorts: '#2C6F85',
-          shoe: '#5ECFE8',
-          accent: '#FFFFFF',
-          accentDark: '#3FA7C4',
-        },
-        { time: state.elapsedTime, alpha: 0.38 }
-      );
-      ctx.save();
-      ctx.globalAlpha = 0.78;
-      ctx.font = '700 13px Fredoka, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#E0FBFF';
-      ctx.strokeStyle = '#1B3A4B';
-      ctx.lineWidth = 4;
-      const gy = groundY - ghostFrame.yOffset - (ghostFrame.isDucking ? 58 : 100);
-      ctx.strokeText('BEST', ghostX, gy);
-      ctx.fillText('BEST', ghostX, gy);
-      ctx.restore();
     }
   }
 
@@ -2769,6 +2731,31 @@ export function renderGame(
         state.elapsedTime,
         state.player.isDucking
       );
+    }
+
+    // Crisp downward slam streak lines & aura while performing mid-air fast-fall slam!
+    if (state.player.isSlamming && !state.player.isGrounded) {
+      const py = groundY - state.player.yOffset - 42;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255, 209, 102, 0.9)';
+      ctx.lineWidth = 4;
+      for (let i = -1; i <= 1; i++) {
+        const lx = state.player.x + i * 18;
+        ctx.beginPath();
+        ctx.moveTo(lx, py - 58 - (i === 0 ? 18 : 0));
+        ctx.lineTo(lx, py - 4);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(state.player.x - 10, py - 44);
+      ctx.lineTo(state.player.x - 10, py + 2);
+      ctx.moveTo(state.player.x + 10, py - 44);
+      ctx.lineTo(state.player.x + 10, py + 2);
+      ctx.stroke();
+      ctx.restore();
     }
 
     drawRunner(
@@ -3070,21 +3057,22 @@ function drawIcePatch(
   ctx: CanvasRenderingContext2D,
   hazard: BiomeHazard,
   groundY: number,
-  time: number
+  time: number,
+  isChristmas = false
 ): void {
   const { x, width, animOffset } = hazard;
   ctx.save();
 
   // Outer frosted halo on the snow/rock track
-  ctx.fillStyle = 'rgba(124, 232, 255, 0.34)';
+  ctx.fillStyle = isChristmas ? 'rgba(244, 63, 94, 0.22)' : 'rgba(124, 232, 255, 0.34)';
   drawRoundedRect(ctx, x - 6, groundY - 6, width + 12, 22, 11);
   ctx.fill();
 
   // Main crystalline ice slab with crisp cartoon ink outline
   const iceGrad = ctx.createLinearGradient(x, groundY - 4, x, groundY + 14);
   iceGrad.addColorStop(0, '#DFFBFF');
-  iceGrad.addColorStop(0.55, '#7AD9F5');
-  iceGrad.addColorStop(1, '#3D9EC7');
+  iceGrad.addColorStop(0.55, isChristmas ? '#99E6FF' : '#7AD9F5');
+  iceGrad.addColorStop(1, isChristmas ? '#489EC7' : '#3D9EC7');
   ctx.fillStyle = iceGrad;
   ctx.strokeStyle = INK;
   ctx.lineWidth = 3;
@@ -3092,14 +3080,14 @@ function drawIcePatch(
   ctx.fill();
   ctx.stroke();
 
-  // Diagonal glossy specular sheen streaks
+  // Diagonal glossy specular sheen streaks (plus candy accents on Christmas Gift Ice)
   ctx.save();
   drawRoundedRect(ctx, x + 2, groundY - 2, width - 4, 12, 6);
   ctx.clip();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
   const stride = 56;
   const shift = (time * 38) % stride;
   for (let sx = x - 20 + shift; sx < x + width + 24; sx += stride) {
+    ctx.fillStyle = isChristmas ? 'rgba(244, 63, 94, 0.36)' : 'rgba(255, 255, 255, 0.72)';
     ctx.beginPath();
     ctx.moveTo(sx, groundY + 14);
     ctx.lineTo(sx + 14, groundY - 6);
@@ -3110,14 +3098,14 @@ function drawIcePatch(
   }
   ctx.restore();
 
-  // Tiny twinkling frost diamonds along the surface inviting the player to slide!
+  // Tiny twinkling frost diamonds along the surface
   for (let i = 0; i < 3; i++) {
     const sx = x + width * (0.2 + i * 0.3);
     const twinkle = 0.5 + 0.5 * Math.sin(time * 5 + animOffset + i * 2.1);
     const sy = groundY - 12 - twinkle * 5;
     const r = 3.2 + twinkle * 2.4;
-    ctx.fillStyle = '#FFFFFF';
-    ctx.strokeStyle = '#3D9EC7';
+    ctx.fillStyle = isChristmas && i === 1 ? '#FFE066' : '#FFFFFF';
+    ctx.strokeStyle = isChristmas && i === 1 ? '#D97706' : '#3D9EC7';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(sx, sy - r);
@@ -3129,14 +3117,79 @@ function drawIcePatch(
     ctx.stroke();
   }
 
-  // Subtle mobile-readable cue on approach
-  ctx.font = '700 11px Fredoka, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.strokeStyle = '#1B3A4B';
-  ctx.lineWidth = 3.5;
-  ctx.fillStyle = '#E0FBFF';
-  ctx.strokeText('SLIDE »', x + 46, groundY - 16);
-  ctx.fillText('SLIDE »', x + 46, groundY - 16);
+  ctx.restore();
+}
+
+function drawSpringPad(
+  ctx: CanvasRenderingContext2D,
+  hazard: BiomeHazard,
+  groundY: number,
+  time: number,
+  terrainId: TerrainId
+): void {
+  const { x, width, animOffset, hit } = hazard;
+  const cx = x + width * 0.5;
+  const trait = getBiomeTrait(terrainId);
+  const pulse = hit ? 8 : Math.sin(time * 5.2 + animOffset) * 2.2;
+  const capY = groundY - 22 - pulse;
+
+  ctx.save();
+
+  // Ground shadow base plate
+  ctx.fillStyle = '#4A3227';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2.8;
+  drawRoundedRect(ctx, x + 6, groundY - 7, width - 12, 10, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Zigzag steel coil spring beneath the bounce cap
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 7;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const coilTop = capY + 10;
+  const coilBot = groundY - 5;
+  const drawCoil = () => {
+    ctx.beginPath();
+    ctx.moveTo(cx - 14, coilBot);
+    ctx.lineTo(cx + 14, coilBot - (coilBot - coilTop) * 0.32);
+    ctx.lineTo(cx - 14, coilBot - (coilBot - coilTop) * 0.66);
+    ctx.lineTo(cx + 12, coilTop);
+    ctx.stroke();
+  };
+  drawCoil();
+  ctx.strokeStyle = '#DCE4EB';
+  ctx.lineWidth = 3.2;
+  drawCoil();
+
+  // Bouncy cushion cap tinted to the current biome's accent!
+  ctx.fillStyle = hit ? '#FFE066' : trait.accent;
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 3;
+  drawRoundedRect(ctx, x + 2, capY, width - 4, 14, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glossy top rim
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  drawRoundedRect(ctx, x + 10, capY + 2.5, width - 20, 4.5, 2.2);
+  ctx.fill();
+
+  // Crisp upward bounce chevron cue floating gently above unhit pads
+  if (!hit) {
+    const chevY = capY - 8 - Math.abs(Math.sin(time * 4.5 + animOffset)) * 5;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 8, chevY + 4);
+    ctx.lineTo(cx, chevY - 3);
+    ctx.lineTo(cx + 8, chevY + 4);
+    ctx.stroke();
+    ctx.strokeStyle = '#FFF8EB';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+  }
 
   ctx.restore();
 }

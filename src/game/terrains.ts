@@ -281,6 +281,17 @@ export interface TerrainBlend {
   isWinter: boolean;
 }
 
+export function getTerrainStatic(id: TerrainId): TerrainBlend {
+  const palette = TERRAIN_PALETTES[id] ?? TERRAIN_PALETTES.canyon;
+  return {
+    currentId: palette.id,
+    name: palette.name,
+    palette,
+    isChristmas: palette.id === 'christmas',
+    isWinter: palette.id === 'christmas' || palette.id === 'glacier',
+  };
+}
+
 export function getTerrainBlend(score: number): TerrainBlend {
   const s = Math.max(0, score);
   const currentId = getTerrainForScore(s);

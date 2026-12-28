@@ -546,6 +546,31 @@ export type RideableKind =
   | 'shoppingcart'
   | 'toilet';
 
+export type ItemRarity = 'starter' | 'common' | 'rare' | 'epic' | 'legendary' | 'exclusive';
+
+export function getItemRarity(cost: number, exclusive?: string): ItemRarity {
+  if (exclusive) return 'exclusive';
+  if (cost <= 0) return 'starter';
+  if (cost <= 700) return 'common';
+  if (cost <= 1400) return 'rare';
+  if (cost <= 2200) return 'epic';
+  return 'legendary';
+}
+
+export interface RideablePerk {
+  label: string;
+  detail: string;
+  popText: string;
+  speedMult: number;
+  jumpMult: number;
+  duration: number;
+  cooldown: number;
+  magnetRadius: number;
+  wipeoutCharges: number;
+  smashObstacles: boolean;
+  bonusMult: number;
+}
+
 export interface RideableItem {
   id: RideableKind;
   name: string;
@@ -554,6 +579,7 @@ export interface RideableItem {
   amberCost: number;
   /** Offset in world units lifting the runner's boots onto the deck/seat. */
   riderOffsetY: number;
+  perk: RideablePerk;
 }
 
 export interface RideableSkin {
@@ -576,6 +602,19 @@ export const RIDEABLE_ITEMS: readonly RideableItem[] = [
     cost: 0,
     amberCost: 0,
     riderOffsetY: 22,
+    perk: {
+      label: 'Big Ollie',
+      detail: '+18% jump height',
+      popText: 'OLLIE ON!',
+      speedMult: 1.24,
+      jumpMult: 1.18,
+      duration: 4.5,
+      cooldown: 11.5,
+      magnetRadius: 0,
+      wipeoutCharges: 1,
+      smashObstacles: false,
+      bonusMult: 1,
+    },
   },
   {
     id: 'scooter',
@@ -584,6 +623,19 @@ export const RIDEABLE_ITEMS: readonly RideableItem[] = [
     cost: 550,
     amberCost: 14,
     riderOffsetY: 20,
+    perk: {
+      label: 'Fast Recharge',
+      detail: '8.5s cooldown',
+      popText: 'TURBO ON!',
+      speedMult: 1.28,
+      jumpMult: 1.1,
+      duration: 4.2,
+      cooldown: 8.5,
+      magnetRadius: 0,
+      wipeoutCharges: 1,
+      smashObstacles: false,
+      bonusMult: 1,
+    },
   },
   {
     id: 'unicycle',
@@ -592,6 +644,19 @@ export const RIDEABLE_ITEMS: readonly RideableItem[] = [
     cost: 1050,
     amberCost: 24,
     riderOffsetY: 44,
+    perk: {
+      label: 'Star Magnet',
+      detail: 'Pulls stars · bouncy',
+      popText: 'MAGNET RIDE!',
+      speedMult: 1.22,
+      jumpMult: 1.2,
+      duration: 4.8,
+      cooldown: 12.0,
+      magnetRadius: 290,
+      wipeoutCharges: 1,
+      smashObstacles: false,
+      bonusMult: 1,
+    },
   },
   {
     id: 'shoppingcart',
@@ -600,6 +665,19 @@ export const RIDEABLE_ITEMS: readonly RideableItem[] = [
     cost: 1650,
     amberCost: 38,
     riderOffsetY: 36,
+    perk: {
+      label: 'Double Bumper',
+      detail: 'Absorbs 2 hits · 5s',
+      popText: 'CART TIME!',
+      speedMult: 1.25,
+      jumpMult: 1.08,
+      duration: 5.0,
+      cooldown: 12.5,
+      magnetRadius: 0,
+      wipeoutCharges: 2,
+      smashObstacles: false,
+      bonusMult: 1.15,
+    },
   },
   {
     id: 'toilet',
@@ -608,6 +686,19 @@ export const RIDEABLE_ITEMS: readonly RideableItem[] = [
     cost: 2400,
     amberCost: 55,
     riderOffsetY: 36,
+    perk: {
+      label: 'Flush Smash',
+      detail: 'Smashes hazards!',
+      popText: 'FLUSH TURBO!',
+      speedMult: 1.4,
+      jumpMult: 1.14,
+      duration: 4.4,
+      cooldown: 13.0,
+      magnetRadius: 120,
+      wipeoutCharges: 1,
+      smashObstacles: true,
+      bonusMult: 1.25,
+    },
   },
 ] as const;
 
@@ -695,3 +786,82 @@ export function getRideableById(id: string): RideableItem {
 export function getRideableSkinById(id: string): RideableSkin {
   return RIDEABLE_SKINS.find((s) => s.id === id) ?? RIDEABLE_SKINS[0];
 }
+
+export interface TrailEffect {
+  id: string;
+  name: string;
+  tagline: string;
+  cost: number;
+  amberCost: number;
+  colors: readonly string[];
+  shape: 'dust' | 'spark' | 'star' | 'diamond' | 'circle';
+  jumpBurstCount: number;
+}
+
+export const TRAIL_EFFECTS: readonly TrailEffect[] = [
+  {
+    id: 'classic',
+    name: 'Trail Dust',
+    tagline: 'Biome-tinted footsteps',
+    cost: 0,
+    amberCost: 0,
+    colors: ['#EFE0C8', '#D8C0A2', '#FFF3DB'],
+    shape: 'dust',
+    jumpBurstCount: 6,
+  },
+  {
+    id: 'ember',
+    name: 'Lava Embers',
+    tagline: 'Fiery sparks & glow',
+    cost: 350,
+    amberCost: 10,
+    colors: ['#FF5722', '#FF9E44', '#FFE17D'],
+    shape: 'spark',
+    jumpBurstCount: 10,
+  },
+  {
+    id: 'leaf',
+    name: 'Jungle Petals',
+    tagline: 'Fresh breezy leaves',
+    cost: 400,
+    amberCost: 11,
+    colors: ['#4ADE80', '#A3E635', '#FEF08A'],
+    shape: 'diamond',
+    jumpBurstCount: 9,
+  },
+  {
+    id: 'frost',
+    name: 'Snow Sparkles',
+    tagline: 'Crisp glacier crystals',
+    cost: 450,
+    amberCost: 12,
+    colors: ['#FFFFFF', '#7CE8FF', '#38BDF8'],
+    shape: 'star',
+    jumpBurstCount: 10,
+  },
+  {
+    id: 'starlight',
+    name: 'Star Confetti',
+    tagline: 'Golden celebration pops',
+    cost: 700,
+    amberCost: 18,
+    colors: ['#FFD166', '#FF6B9D', '#56E0F5'],
+    shape: 'star',
+    jumpBurstCount: 12,
+  },
+  {
+    id: 'rainbow',
+    name: 'Prism Ribbon',
+    tagline: 'Full rainbow sparkle',
+    cost: 1200,
+    amberCost: 28,
+    colors: ['#FF5E8E', '#FFD166', '#4ADE80', '#38BDF8', '#A78BFA'],
+    shape: 'star',
+    jumpBurstCount: 14,
+  },
+] as const;
+
+export function getTrailById(id: string): TrailEffect {
+  return TRAIL_EFFECTS.find((t) => t.id === id) ?? TRAIL_EFFECTS[0];
+}
+

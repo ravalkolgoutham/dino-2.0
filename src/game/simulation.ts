@@ -1,8 +1,10 @@
 import {
   createBiomeHazard,
+  getBiomeTrait,
   getGeyserHitbox,
   getGeyserState,
   getIceSlideBonus,
+  getSpringPadHitbox,
   isPlayerOnIcePatch,
   pickBiomeHazardKind,
 } from './hazards';
@@ -15,9 +17,11 @@ import {
   hasPickupInRange,
   isCloseVerticalClearance,
   isInsideTunnel,
-  recordGhostSample,
 } from './mechanics';
-import { getTerrainBlend } from './terrains';
+import { getTerrainBlend, type TerrainId } from './terrains';
+import { getRideableById, RIDEABLE_ITEMS, TRAIL_EFFECTS, type RideableItem, type TrailEffect } from './catalog';
+import { TIME_ATTACK_DURATION, type BoosterId, type GameMode } from './modes';
+import { ZERO_UPGRADE_BONUSES, type UpgradeBonuses } from './upgrades';
 import {
   GAME_CONFIG,
   type Collectible,
@@ -145,6 +149,8 @@ export function createGameState(
     shieldSmashes: 0,
     jumpsCount: 0,
     ducksCount: 0,
+    slamsCount: 0,
+    slamCrushes: 0,
     magnetAmberCount: 0,
     scoreMultiplier: 1,
     multiplierTimer: 0,
@@ -158,16 +164,19 @@ export function createGameState(
     nearMissBoostTimer: 0,
     fossilCount: 0,
     totalFossilsCollected: 0,
+    ridesTriggered: 0,
     rideTimer: 0,
     vehicleTimer: 0,
     vehicleCooldown: 0,
+    vehicleWipeoutsLeft: 0,
+    vehicleId: RIDEABLE_ITEMS[0].id,
     inTunnel: false,
     onIce: false,
     iceSlideTimer: 0,
     lives: config.maxLives,
     speed: config.baseSpeed,
     scrollX: 0,
-    nextObstacleDist: 720,
+    nextObstacleDist: 820,
     nextAmberDist: AMBER_INITIAL_DIST,
     nextPowerupDist: POWERUP_INITIAL_DIST,
     nextFossilDist: FOSSIL_INITIAL_DIST,
@@ -188,6 +197,7 @@ export function createGameState(
       vy: 0,
       isGrounded: true,
       isDucking: false,
+      isSlamming: false,
       jumpBufferTimer: 0,
       coyoteTimer: config.coyoteDuration,
       invulnTimer: 0,
@@ -211,9 +221,6 @@ export function createGameState(
     shockwaves: [],
     routes: [],
     hazards: [],
-    currentGhost: [],
-    bestGhost: null,
-    ghostUpdated: false,
     scenery: createInitialScenery(config),
     particles: createEmptyParticles(),
     particleCursor: 0,
@@ -222,22 +229,33 @@ export function createGameState(
     pendingSounds: [],
     reducedMotion,
     reducedShake: false,
+    mode: 'classic',
+    forcedTerrain: null,
+    timeRemaining: TIME_ATTACK_DURATION,
+    timeUp: false,
   };
 }
 
-export function startNewRun(state: GameState, config: GameConfig = GAME_CONFIG): void {
+export function startNewRun(
+  state: GameState,
+  config: GameConfig = GAME_CONFIG,
+  options?: {
+    mode?: GameMode;
+    forcedTerrain?: TerrainId | null;
+    boosters?: readonly BoosterId[];
+    upgradeBonuses?: UpgradeBonuses;
+  }
+): void {
   const bestScore = state.bestScore;
   const reducedMotion = state.reducedMotion;
   const reducedShake = state.reducedShake;
-  const bestGhost = state.bestGhost;
   const fresh = createGameState(bestScore, reducedMotion, config);
   Object.assign(state, fresh);
   state.reducedShake = reducedShake;
-  state.bestGhost = bestGhost;
   state.phase = 'playing';
   state.countdownTimer = config.countdownDuration;
   state.lastCountdownBeat = 3;
-  state.nextObstacleDist = 660;
+  state.nextObstacleDist = 820;
   state.nextAmberDist = AMBER_INITIAL_DIST;
   state.nextPowerupDist = POWERUP_INITIAL_DIST;
   state.nextFossilDist = FOSSIL_INITIAL_DIST;
@@ -247,7 +265,44 @@ export function startNewRun(state: GameState, config: GameConfig = GAME_CONFIG):
   state.dino.closeness = 0.22;
   state.dino.targetCloseness = 0.18;
   state.dino.roarTimer = 0.5;
+  state.mode = options?.mode ?? 'classic';
+  state.forcedTerrain = state.mode === 'practice' ? (options?.forcedTerrain ?? 'canyon') : null;
+  state.timeRemaining = TIME_ATTACK_DURATION;
+  state.timeUp = false;
+  if (options?.boosters && options.boosters.length > 0 && state.mode !== 'daily') {
+    applyRunBoosters(state, options.boosters, config, options.upgradeBonuses ?? ZERO_UPGRADE_BONUSES);
+  }
   state.pendingSounds.push({ type: 'countdown', pitchScale: 0.95 });
+}
+
+export function applyRunBoosters(
+  state: GameState,
+  boosters: readonly BoosterId[],
+  config: GameConfig = GAME_CONFIG,
+  upgradeBonuses: UpgradeBonuses = ZERO_UPGRADE_BONUSES
+): void {
+  const set = new Set(boosters);
+  if (set.has('shieldStart')) {
+    state.shieldTimer = Math.max(
+      state.shieldTimer,
+      config.shieldDuration + upgradeBonuses.shieldDurationBonus
+    );
+  }
+  if (set.has('starSurge')) {
+    state.multiplierTimer = Math.max(state.multiplierTimer, config.multiplierDuration);
+    state.scoreMultiplier = 2;
+    state.magnetTimer = Math.max(
+      state.magnetTimer,
+      config.magnetDuration + upgradeBonuses.magnetDurationBonus
+    );
+  }
+  if (set.has('headStart')) {
+    state.rocketTimer = Math.max(
+      state.rocketTimer,
+      config.rocketDuration + upgradeBonuses.rocketDurationBonus
+    );
+    state.dino.targetCloseness = 0.05;
+  }
 }
 
 export function spawnParticle(
@@ -509,8 +564,8 @@ export function spawnPop(
 }
 
 export function getMinimumReactionGap(speed: number, prevWidth: number, difficultyRatio: number): number {
-  // Smoothly tightens from ~1.12s down to ~0.62s reaction time, always fair & clearable
-  const reactionSeconds = 1.12 - difficultyRatio * 0.5;
+  // Generous ~1.22s reaction time early, smoothly tightening to ~0.62s at max speed
+  const reactionSeconds = 1.22 - difficultyRatio * 0.6;
   return Math.round(prevWidth + speed * reactionSeconds);
 }
 
@@ -562,11 +617,11 @@ export function rectsOverlap(a: Rect, b: Rect): boolean {
 }
 
 export function pickObstacleKind(playTime: number, score: number, rng: RngFn): ObstacleKind {
-  // Opening warm-up: stick to clear ground hazards first so player gets a smooth start
-  if (playTime < 5 && score < 120) {
+  // Extended gentle warm-up: clear ground hazards first so new players settle in smoothly
+  if (playTime < 8 && score < 240) {
     const r = rng();
-    if (r < 0.4) return 'rock';
-    if (r < 0.78) return 'cactus';
+    if (r < 0.44) return 'rock';
+    if (r < 0.8) return 'cactus';
     return 'log';
   }
   const r = rng();
@@ -725,7 +780,10 @@ export function stepGame(
   rawDt: number,
   input: InputState,
   rng: RngFn = Math.random,
-  config: GameConfig = GAME_CONFIG
+  config: GameConfig = GAME_CONFIG,
+  equippedVehicle: RideableItem = RIDEABLE_ITEMS[0],
+  upgradeBonuses: UpgradeBonuses = ZERO_UPGRADE_BONUSES,
+  equippedTrail: TrailEffect = TRAIL_EFFECTS[0]
 ): void {
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
   state.elapsedTime += dt;
@@ -791,16 +849,6 @@ export function stepGame(
       if (state.score > state.bestScore) {
         state.bestScore = state.score;
         state.isNewBest = true;
-      }
-      if (
-        state.currentGhost.length >= 2 &&
-        (!state.bestGhost || state.score > state.bestGhost.score)
-      ) {
-        state.bestGhost = {
-          score: state.score,
-          samples: state.currentGhost.slice(),
-        };
-        state.ghostUpdated = true;
       }
       state.pendingSounds.push({ type: 'gameover' });
     }
@@ -891,6 +939,9 @@ export function stepGame(
   }
   if (state.vehicleTimer > 0) {
     state.vehicleTimer = Math.max(0, state.vehicleTimer - dt);
+    if (state.vehicleTimer === 0) {
+      state.vehicleWipeoutsLeft = 0;
+    }
   }
   if (state.vehicleCooldown > 0) {
     state.vehicleCooldown = Math.max(0, state.vehicleCooldown - dt);
@@ -905,8 +956,11 @@ export function stepGame(
     state.rideTimer <= 0
   ) {
     consumedByVehicle = true;
-    state.vehicleTimer = config.vehicleDuration;
-    state.vehicleCooldown = config.vehicleCooldown;
+    const perk = equippedVehicle.perk;
+    state.vehicleId = equippedVehicle.id;
+    state.vehicleTimer = perk.duration + upgradeBonuses.rideDurationBonus;
+    state.vehicleCooldown = Math.max(3.5, perk.cooldown - upgradeBonuses.rideCooldownReduction);
+    state.vehicleWipeoutsLeft = perk.wipeoutCharges;
     state.player.squashX = 1.18;
     state.player.squashY = 0.84;
     state.dino.targetCloseness = Math.max(0.06, state.dino.targetCloseness - 0.14);
@@ -915,7 +969,7 @@ export function stepGame(
       state,
       state.player.x,
       config.groundY - state.player.yOffset - 128,
-      'RIDE ON!',
+      perk.popText,
       '#FFD166'
     );
     emitPickupBurst(
@@ -927,10 +981,27 @@ export function stepGame(
     );
   }
 
-  const activeTerrain = getTerrainBlend(state.score).currentId;
+  const activeVehicle = state.vehicleTimer > 0 ? getRideableById(state.vehicleId) : null;
+  const activePerk = activeVehicle?.perk ?? null;
+  const activeTerrain = state.forcedTerrain ?? getTerrainBlend(state.score).currentId;
   const iceBonus = getIceSlideBonus(state.onIce || state.iceSlideTimer > 0);
-  const vehicleSpeedFactor = state.vehicleTimer > 0 && state.rocketTimer <= 0 && state.rideTimer <= 0 ? 1.26 : 1;
-  const vehicleJumpFactor = state.vehicleTimer > 0 ? 1.12 : 1;
+  const vehicleSpeedFactor =
+    activePerk && state.rocketTimer <= 0 && state.rideTimer <= 0 ? activePerk.speedMult : 1;
+  const vehicleJumpFactor = activePerk ? activePerk.jumpMult : 1;
+
+  // Time Attack 60s sprint countdown
+  if (state.mode === 'timeattack') {
+    state.timeRemaining = Math.max(0, state.timeRemaining - dt);
+    if (state.timeRemaining <= 0) {
+      state.timeUp = true;
+      state.pendingGameOver = true;
+      state.gameoverBeatTimer = 0.48;
+      state.pendingSounds.push({ type: 'milestone' });
+      spawnPop(state, state.player.x, config.groundY - state.player.yOffset - 128, 'TIME UP!', '#FFD166');
+      emitMilestoneBurst(state, state.player.x, config.groundY - state.player.yOffset - 50, true, rng);
+      return;
+    }
+  }
 
   // Active gameplay step speed modulated by stumble, rocket, near-miss surge, T-Rex ride, rideable, ice slide, and slow-mo
   state.playTime += dt;
@@ -965,9 +1036,6 @@ export function stepGame(
   } else {
     state.rageMeter = clampRage(state.rageMeter - dt * 2.2);
   }
-
-  // Sample compact ghost rival timeline for personal best playback
-  recordGhostSample(state.currentGhost, state.playTime, state.player.yOffset, state.player.isDucking);
 
   // Rocket dash flame trail!
   if (state.rocketTimer > 0 && rng() < dt * 42) {
@@ -1062,18 +1130,24 @@ export function stepGame(
     state.player.squashY = wasDucking ? 1.2 : 1.17;
     state.jumpsCount += 1;
     state.pendingSounds.push({ type: 'jump', pitchScale: 0.96 + rng() * 0.1 });
-    for (let i = 0; i < 6; i++) {
+    const useCustomTrail = equippedTrail.id !== 'classic';
+    const burstCount = useCustomTrail ? equippedTrail.jumpBurstCount : 6;
+    for (let i = 0; i < burstCount; i++) {
+      const trailColor = useCustomTrail
+        ? equippedTrail.colors[i % equippedTrail.colors.length]
+        : '#EFE0C8';
       spawnParticle(
         state,
-        state.player.x + (rng() - 0.5) * 20,
-        config.groundY - 3,
-        -60 - rng() * 110 + (rng() - 0.5) * 60,
-        -25 - rng() * 75,
-        5 + rng() * 4,
-        0.28 + rng() * 0.18,
-        '#EFE0C8',
-        260,
-        'dust'
+        state.player.x + (rng() - 0.5) * 24,
+        config.groundY - state.player.yOffset - 3,
+        -60 - rng() * 120 + (rng() - 0.5) * 90,
+        -35 - rng() * (useCustomTrail ? 120 : 75),
+        (useCustomTrail ? 6 : 5) + rng() * 4,
+        (useCustomTrail ? 0.36 : 0.28) + rng() * 0.18,
+        trailColor,
+        useCustomTrail ? 220 : 260,
+        useCustomTrail ? equippedTrail.shape : 'dust',
+        useCustomTrail ? { rot: rng() * Math.PI, vrot: 7, scaleEnd: 0.2 } : undefined
       );
     }
   }
@@ -1083,9 +1157,10 @@ export function stepGame(
     state.player.vy *= Math.pow(0.015, dt);
   }
 
-  // Ducking & fast-fall
+  // Ducking, fast-fall, and Mid-Air Slam attack!
   const wantsDuck = input.duckHeld;
   if (state.player.isGrounded) {
+    state.player.isSlamming = false;
     if (wantsDuck && !state.player.isDucking && input.duckJustPressed) {
       state.player.squashX = 1.18;
       state.player.squashY = 0.8;
@@ -1103,23 +1178,60 @@ export function stepGame(
         -20 - rng() * 40,
         4 + rng() * 3,
         0.24,
-        '#E8C698',
+        equippedTrail.id !== 'classic'
+          ? equippedTrail.colors[Math.floor(rng() * equippedTrail.colors.length)]
+          : '#E8C698',
         120,
-        'dust'
+        equippedTrail.id !== 'classic' ? equippedTrail.shape : 'dust'
       );
     }
   } else {
     state.player.isDucking = false;
-    if (wantsDuck && state.player.vy > config.fastFallVelocity) {
+    if (!consumedByVehicle && input.duckJustPressed && state.player.yOffset > 14 && !state.player.isSlamming) {
+      state.player.isSlamming = true;
       state.player.vy = config.fastFallVelocity;
+      state.player.squashX = 0.76;
+      state.player.squashY = 1.3;
+      for (let i = 0; i < 6; i++) {
+        spawnParticle(
+          state,
+          state.player.x + (rng() - 0.5) * 26,
+          config.groundY - state.player.yOffset - 24,
+          (rng() - 0.5) * 110,
+          120 + rng() * 110,
+          5 + rng() * 3.5,
+          0.22,
+          i % 2 === 0 ? '#FFD166' : '#56E0F5',
+          120,
+          'spark'
+        );
+      }
+    } else if (wantsDuck && state.player.vy > config.fastFallVelocity) {
+      state.player.vy = config.fastFallVelocity;
+    }
+    if (state.player.isSlamming && rng() < dt * 45) {
+      spawnParticle(
+        state,
+        state.player.x + (rng() - 0.5) * 20,
+        config.groundY - state.player.yOffset - 46,
+        (rng() - 0.5) * 30,
+        180 + rng() * 120,
+        4.5 + rng() * 3,
+        0.2,
+        rng() < 0.5 ? '#FFD166' : '#FFFFFF',
+        0,
+        'spark'
+      );
     }
   }
 
-  // Vertical jump arc integration with forgiving apex hang-time, snappy descent, and High Ledge support
+  // Vertical jump arc integration with forgiving apex hang-time, snappy descent, Slam Crush, and High Ledge support
   const prevYOffset = state.player.yOffset;
   if (!state.player.isGrounded) {
     let gravityScale = 1.0;
-    if (Math.abs(state.player.vy) < 130) {
+    if (state.player.isSlamming) {
+      gravityScale = 1.45;
+    } else if (Math.abs(state.player.vy) < 130) {
       gravityScale = 0.78;
     } else if (state.player.vy < -40) {
       gravityScale = 1.18;
@@ -1129,31 +1241,104 @@ export function stepGame(
     const supportY = getActiveSupportFloor(state.player.x, prevYOffset, state.player.yOffset, state.routes);
     if (state.player.yOffset <= supportY) {
       const impactVy = Math.abs(state.player.vy);
+      const wasSlamming = state.player.isSlamming;
       state.player.yOffset = supportY;
       state.player.vy = 0;
       state.player.isGrounded = true;
+      state.player.isSlamming = false;
       state.player.isDucking = wantsDuck;
       if (wantsDuck) {
         state.ducksCount += 1;
       }
-      state.player.squashX = impactVy > 900 ? 1.22 : 1.15;
-      state.player.squashY = impactVy > 900 ? 0.78 : 0.85;
-      state.pendingSounds.push({
-        type: 'land',
-        pitchScale: impactVy > 900 ? 0.82 : 1.0,
-      });
-      for (let i = 0; i < 6; i++) {
+
+      if (wasSlamming) {
+        state.slamsCount += 1;
+        state.player.squashX = 1.36;
+        state.player.squashY = 0.66;
+        state.shakeTrauma = state.reducedMotion || state.reducedShake ? 0.12 : 0.44;
+        state.pendingSounds.push({ type: 'slam' });
+        // Expanding shockwave ring on slam impact!
         spawnParticle(
           state,
-          state.player.x + (i - 2.5) * 8,
+          state.player.x,
+          config.groundY - supportY - 6,
+          0,
+          0,
+          26,
+          0.32,
+          '#FFD166',
+          0,
+          'ring',
+          { scaleEnd: 3.6, outline: true }
+        );
+        // Crush nearby ground rocks/obstacles within smash shockwave radius!
+        let crushedAny = false;
+        const smashRadius = 104;
+        for (const obs of state.obstacles) {
+          if (obs.hit || obs.yOffset > 4) continue;
+          const obsCenter = obs.x + obs.width * 0.5;
+          if (Math.abs(obsCenter - state.player.x) <= smashRadius) {
+            obs.hit = true;
+            obs.passed = true;
+            crushedAny = true;
+            state.obstaclesDodged += 1;
+            state.slamCrushes += 1;
+            state.shieldSmashes += 1;
+            const bonus = 45 * state.scoreMultiplier;
+            state.bonusScore += bonus;
+            if (state.mode === 'timeattack') {
+              state.timeRemaining = Math.min(TIME_ATTACK_DURATION + 15, state.timeRemaining + 1.0);
+            }
+            spawnPop(
+              state,
+              obsCenter,
+              config.groundY - obs.height - 22,
+              state.mode === 'timeattack' ? `CRUSH +${bonus} +1s!` : `SLAM +${bonus}!`,
+              '#FFD166'
+            );
+            for (let k = 0; k < 10; k++) {
+              const ang = (k / 10) * Math.PI * 2;
+              spawnParticle(
+                state,
+                obsCenter,
+                config.groundY - obs.height * 0.5,
+                Math.cos(ang) * (130 + rng() * 110),
+                Math.sin(ang) * (120 + rng() * 100) - 80,
+                6 + rng() * 4,
+                0.36 + rng() * 0.16,
+                k % 2 === 0 ? '#FFD166' : '#B08968',
+                460,
+                'diamond'
+              );
+            }
+          }
+        }
+        if (crushedAny) {
+          state.hitstopTimer = 0.025;
+          state.dino.targetCloseness = Math.max(0.06, state.dino.targetCloseness - 0.08);
+        }
+      } else {
+        state.player.squashX = impactVy > 900 ? 1.22 : 1.15;
+        state.player.squashY = impactVy > 900 ? 0.78 : 0.85;
+        state.pendingSounds.push({
+          type: 'land',
+          pitchScale: impactVy > 900 ? 0.82 : 1.0,
+        });
+      }
+
+      const landCount = wasSlamming ? 12 : 6;
+      for (let i = 0; i < landCount; i++) {
+        spawnParticle(
+          state,
+          state.player.x + (i - (landCount - 1) * 0.5) * 9,
           config.groundY - supportY - 2,
-          (i - 2.5) * 45 - 30,
-          -35 - rng() * 75,
-          5 + rng() * 4,
-          0.26 + rng() * 0.16,
-          '#E5C294',
+          (i - (landCount - 1) * 0.5) * (wasSlamming ? 58 : 45) - 20,
+          -40 - rng() * (wasSlamming ? 120 : 75),
+          (wasSlamming ? 6 : 5) + rng() * 4,
+          0.26 + rng() * 0.18,
+          wasSlamming && i % 2 === 0 ? '#FFD166' : '#E5C294',
           360,
-          'dust'
+          wasSlamming && i % 3 === 0 ? 'spark' : 'dust'
         );
       }
     }
@@ -1203,6 +1388,23 @@ export function stepGame(
         );
       }
     }
+    // Custom running trail particles!
+    if (equippedTrail.id !== 'classic' && rng() < dt * 24) {
+      const c = equippedTrail.colors[Math.floor(rng() * equippedTrail.colors.length)];
+      spawnParticle(
+        state,
+        state.player.x - 16 + (rng() - 0.5) * 14,
+        config.groundY - 8 + (rng() - 0.5) * 10,
+        -110 - rng() * 110,
+        -18 - rng() * 58,
+        5 + rng() * 3.5,
+        0.3 + rng() * 0.18,
+        c,
+        140,
+        equippedTrail.shape,
+        { rot: rng() * Math.PI, vrot: 6, scaleEnd: 0.18 }
+      );
+    }
     if (state.onIce && rng() < dt * 28) {
       spawnParticle(
         state,
@@ -1218,6 +1420,22 @@ export function stepGame(
         { rot: rng() * Math.PI, vrot: 6, scaleEnd: 0.2 }
       );
     }
+  } else if (equippedTrail.id !== 'classic' && rng() < dt * 18) {
+    // Airborne ribbon trail!
+    const c = equippedTrail.colors[Math.floor(rng() * equippedTrail.colors.length)];
+    spawnParticle(
+      state,
+      state.player.x - 10 + (rng() - 0.5) * 14,
+      config.groundY - state.player.yOffset - 12 + (rng() - 0.5) * 12,
+      -90 - rng() * 90,
+      (rng() - 0.5) * 40,
+      4.5 + rng() * 3.5,
+      0.28 + rng() * 0.14,
+      c,
+      90,
+      equippedTrail.shape,
+      { rot: rng() * Math.PI, vrot: 6, scaleEnd: 0.15 }
+    );
   }
   const prevDinoStep = Math.floor(state.dino.strideCycle / Math.PI);
   state.dino.strideCycle += dx * 0.032;
@@ -1507,25 +1725,40 @@ export function stepGame(
     if (!obs.hit && state.player.invulnTimer <= 0) {
       const obsBox = getObstacleHitbox(obs, config);
       if (rectsOverlap(playerBox, obsBox)) {
-        if (state.shieldTimer > 0 || state.rocketTimer > 0 || state.rideTimer > 0) {
-          // Shield, Rocket Dash, or riding the T-Rex smashes safely through the hazard!
+        if (
+          state.shieldTimer > 0 ||
+          state.rocketTimer > 0 ||
+          state.rideTimer > 0 ||
+          Boolean(activePerk?.smashObstacles)
+        ) {
+          // Shield, Rocket Dash, T-Rex Ride, or Flush Smash rideable smashes safely through the hazard!
           obs.hit = true;
           obs.passed = true;
           state.obstaclesDodged += 1;
           state.shieldSmashes += 1;
           const isRide = state.rideTimer > 0;
           const isRocket = state.rocketTimer > 0;
-          const smashBonus = (isRide ? 60 : isRocket ? 35 : 25) * state.scoreMultiplier;
+          const isFlushSmash = !isRide && !isRocket && Boolean(activePerk?.smashObstacles);
+          const baseSmash = isRide
+            ? 60
+            : isRocket
+              ? 35 + upgradeBonuses.rocketSmashBonus
+              : isFlushSmash
+                ? 35
+                : 25;
+          const smashBonus = Math.round(
+            baseSmash * state.scoreMultiplier * (isFlushSmash ? activePerk!.bonusMult : 1)
+          );
           state.bonusScore += smashBonus;
-          state.hitstopTimer = isRide ? 0.02 : isRocket ? 0.022 : 0.032;
+          state.hitstopTimer = isRide ? 0.02 : isRocket || isFlushSmash ? 0.022 : 0.032;
           state.shakeTrauma = state.reducedMotion || state.reducedShake ? 0.08 : isRide ? 0.36 : 0.28;
           state.pendingSounds.push({ type: 'shieldSmash' });
           spawnPop(
             state,
             obs.x + obs.width / 2,
             config.groundY - obs.yOffset - obs.height - 16,
-            isRide ? `SMASH +${smashBonus}` : `+${smashBonus}`,
-            isRide ? '#FFD166' : isRocket ? '#FF9E44' : '#56D6E8'
+            isRide ? `SMASH +${smashBonus}` : isFlushSmash ? `FLUSH +${smashBonus}` : `+${smashBonus}`,
+            isRide ? '#FFD166' : isRocket || isFlushSmash ? '#FF9E44' : '#56D6E8'
           );
           for (let k = 0; k < 12; k++) {
             const ang = (k / 12) * Math.PI * 2;
@@ -1543,6 +1776,57 @@ export function stepGame(
                   ? k % 2 === 0 ? '#FF7B29' : '#FFE17D'
                   : k % 2 === 0 ? '#56D6E8' : '#FFF8EB',
               420,
+              'diamond'
+            );
+          }
+        } else if (state.player.isSlamming && obs.yOffset <= 4) {
+          // Slamming straight down onto a ground obstacle crushes it cleanly instead of hurting the runner!
+          obs.hit = true;
+          obs.passed = true;
+          state.obstaclesDodged += 1;
+          state.slamCrushes += 1;
+          state.shieldSmashes += 1;
+          const obsCenter = obs.x + obs.width * 0.5;
+          const bonus = 45 * state.scoreMultiplier;
+          state.bonusScore += bonus;
+          if (state.mode === 'timeattack') {
+            state.timeRemaining = Math.min(TIME_ATTACK_DURATION + 15, state.timeRemaining + 1.0);
+          }
+          state.hitstopTimer = 0.024;
+          state.shakeTrauma = state.reducedMotion || state.reducedShake ? 0.1 : 0.4;
+          state.pendingSounds.push({ type: 'slam' });
+          spawnPop(
+            state,
+            obsCenter,
+            config.groundY - obs.height - 22,
+            state.mode === 'timeattack' ? `CRUSH +${bonus} +1s!` : `SLAM +${bonus}!`,
+            '#FFD166'
+          );
+          spawnParticle(
+            state,
+            obsCenter,
+            config.groundY - 6,
+            0,
+            0,
+            26,
+            0.32,
+            '#FFD166',
+            0,
+            'ring',
+            { scaleEnd: 3.6, outline: true }
+          );
+          for (let k = 0; k < 10; k++) {
+            const ang = (k / 10) * Math.PI * 2;
+            spawnParticle(
+              state,
+              obsCenter,
+              config.groundY - obs.height * 0.5,
+              Math.cos(ang) * (130 + rng() * 110),
+              Math.sin(ang) * (120 + rng() * 100) - 80,
+              6 + rng() * 4,
+              0.36 + rng() * 0.16,
+              k % 2 === 0 ? '#FFD166' : '#B08968',
+              460,
               'diamond'
             );
           }
@@ -1578,8 +1862,39 @@ export function stepGame(
       if (!insideTunnelSpawn && !tooCloseObs && !tooCloseHaz) {
         const haz = createBiomeHazard(state.nextEntityId++, hazardKind, spawnX, rng);
         state.hazards.push(haz);
+        if (hazardKind === 'spring_pad') {
+          const trait = getBiomeTrait(activeTerrain);
+          const starCount = 5 + trait.bonusAirStars;
+          const arcSpan = Math.max(300, state.speed * 0.92);
+          for (let sIdx = 0; sIdx < starCount; sIdx++) {
+            const t = starCount > 1 ? sIdx / (starCount - 1) : 0.5;
+            const arcY = 128 + Math.sin(t * Math.PI) * 145;
+            state.pickups.push({
+              id: state.nextEntityId++,
+              kind: 'amber',
+              x: spawnX + 95 + t * arcSpan,
+              yOffset: Math.round(arcY),
+              collected: false,
+              bobPhase: sIdx * 0.55,
+            });
+          }
+        } else if (hazardKind === 'ice_patch' && activeTerrain === 'christmas') {
+          // Festive Wonderland Gift Ice showers bonus stars right along the slide!
+          for (let gIdx = 0; gIdx < 3; gIdx++) {
+            state.pickups.push({
+              id: state.nextEntityId++,
+              kind: 'amber',
+              x: spawnX + 42 + gIdx * Math.floor((haz.width - 84) / 2),
+              yOffset: 44,
+              collected: false,
+              bobPhase: gIdx * 0.8,
+            });
+          }
+        }
         state.nextHazardDist =
-          (hazardKind === 'ice_patch' ? 1450 : 1680) + rng() * 980 - difficultyRatio * 220;
+          (hazardKind === 'spring_pad' ? 1180 : hazardKind === 'ice_patch' ? 1450 : 1680) +
+          rng() * (hazardKind === 'spring_pad' ? 680 : 980) -
+          difficultyRatio * 200;
       } else {
         state.nextHazardDist = 260;
       }
@@ -1640,7 +1955,12 @@ export function stepGame(
         const gBox = getGeyserHitbox(haz, geyser, config.groundY);
         if (gBox && rectsOverlap(playerBox, gBox)) {
           haz.hit = true;
-          if (state.shieldTimer > 0 || state.rocketTimer > 0 || state.rideTimer > 0) {
+          if (
+            state.shieldTimer > 0 ||
+            state.rocketTimer > 0 ||
+            state.rideTimer > 0 ||
+            Boolean(activePerk?.smashObstacles)
+          ) {
             state.pendingSounds.push({ type: 'shieldSmash' });
             state.bonusScore += 35 * state.scoreMultiplier;
             spawnPop(state, haz.x + haz.width / 2, config.groundY - 96, 'QUENCHED!', '#56D6E8');
@@ -1648,6 +1968,44 @@ export function stepGame(
             handleCollision(state, config, rng);
             if (state.pendingGameOver) break;
           }
+        }
+      }
+    } else if (haz.kind === 'spring_pad' && !haz.hit && !state.pendingGameOver) {
+      const sBox = getSpringPadHitbox(haz, config.groundY);
+      if (sBox && rectsOverlap(playerBox, sBox) && state.player.yOffset <= 36) {
+        haz.hit = true;
+        haz.triggeredPop = true;
+        const launchVy = config.jumpVelocity * 1.48;
+        state.player.isGrounded = false;
+        state.player.isDucking = false;
+        state.player.isSlamming = false;
+        state.player.vy = Math.max(state.player.vy, launchVy);
+        state.player.yOffset = Math.max(state.player.yOffset, 12);
+        state.player.squashX = 0.72;
+        state.player.squashY = 1.36;
+        state.jumpsCount += 1;
+        const bouncePts = 30 * state.scoreMultiplier;
+        state.bonusScore += bouncePts;
+        state.shakeTrauma = state.reducedMotion || state.reducedShake ? 0.06 : 0.18;
+        state.pendingSounds.push({ type: 'spring', pitchScale: 0.96 + rng() * 0.12 });
+        spawnPop(state, haz.x + haz.width * 0.5, config.groundY - 56, `BOING +${bouncePts}`, '#FFD166');
+        spawnParticle(state, haz.x + haz.width * 0.5, config.groundY - 18, 0, 0, 22, 0.3, '#FFD166', 0, 'ring', {
+          scaleEnd: 2.8,
+          outline: true,
+        });
+        for (let k = 0; k < 8; k++) {
+          spawnParticle(
+            state,
+            haz.x + haz.width * 0.5 + (rng() - 0.5) * 32,
+            config.groundY - 22,
+            (rng() - 0.5) * 160,
+            -160 - rng() * 140,
+            5 + rng() * 3.5,
+            0.34 + rng() * 0.14,
+            k % 2 === 0 ? '#FFD166' : getBiomeTrait(activeTerrain).accent,
+            340,
+            'star'
+          );
         }
       }
     }
@@ -1696,7 +2054,12 @@ export function stepGame(
       const waveBox = getShockwaveHitbox(wave, config.groundY);
       if (rectsOverlap(playerBox, waveBox)) {
         wave.hit = true;
-        if (state.shieldTimer > 0 || state.rocketTimer > 0 || state.rideTimer > 0) {
+        if (
+          state.shieldTimer > 0 ||
+          state.rocketTimer > 0 ||
+          state.rideTimer > 0 ||
+          Boolean(activePerk?.smashObstacles)
+        ) {
           state.pendingSounds.push({ type: 'shieldSmash' });
           state.bonusScore += 30 * state.scoreMultiplier;
           spawnPop(state, wave.x, config.groundY - wave.yOffset - 50, 'SHATTER!', '#56D6E8');
@@ -1717,15 +2080,19 @@ export function stepGame(
     p.x -= dx;
     p.bobPhase += dt * 3.1;
 
-    // Amber Magnet pulls nearby amber gems straight into the runner!
+    // Amber Magnet power-up OR Star Magnet rideable perk pulls nearby stars straight into the runner!
     let magnetized = false;
-    if (!p.collected && p.kind === 'amber' && state.magnetTimer > 0) {
+    const pullRadius = Math.max(
+      state.magnetTimer > 0 ? 380 + upgradeBonuses.magnetRadiusBonus : 0,
+      activePerk?.magnetRadius ?? 0
+    );
+    if (!p.collected && p.kind === 'amber' && pullRadius > 0) {
       const targetX = state.player.x;
       const targetYOff = state.player.yOffset + (state.player.isDucking ? 24 : 44);
       const diffX = targetX - p.x;
       const diffY = targetYOff - p.yOffset;
       const dist = Math.hypot(diffX, diffY);
-      if (dist < 380 && dist > 1) {
+      if (dist < pullRadius && dist > 1) {
         magnetized = true;
         const pull = 780 * dt;
         p.x += (diffX / dist) * pull;
@@ -1749,11 +2116,18 @@ export function stepGame(
           if (magnetized || state.magnetTimer > 0) {
             state.magnetAmberCount += 1;
           }
-          const pts = 50 * state.scoreMultiplier;
+          const starTrait = getBiomeTrait(activeTerrain);
+          const pts = 50 * state.scoreMultiplier * starTrait.starPointMult;
           state.bonusScore += pts;
           state.dino.targetCloseness = Math.max(0.06, state.dino.targetCloseness - 0.08);
           state.pendingSounds.push({ type: 'pickup', pitchScale: 0.96 + rng() * 0.12 });
-          spawnPop(state, p.x, config.groundY - p.yOffset - 26, `+${pts}`, '#FFD166');
+          spawnPop(
+            state,
+            p.x,
+            config.groundY - p.yOffset - 26,
+            starTrait.starPointMult > 1 ? `+${pts} ★` : `+${pts}`,
+            starTrait.starPointMult > 1 ? '#E9D5FF' : '#FFD166'
+          );
           emitPickupBurst(state, p.x, burstY, 'amber', rng);
         } else if (p.kind === 'fruit') {
           state.fruitsCollected += 1;
@@ -1767,21 +2141,21 @@ export function stepGame(
           emitPickupBurst(state, p.x, burstY, 'fruit', rng);
         } else if (p.kind === 'shield') {
           state.shieldsCollected += 1;
-          state.shieldTimer = config.shieldDuration;
+          state.shieldTimer = config.shieldDuration + upgradeBonuses.shieldDurationBonus;
           state.bonusScore += 25;
           state.pendingSounds.push({ type: 'shield' });
           spawnPop(state, p.x, config.groundY - p.yOffset - 30, 'SHIELD!', '#56D6E8');
           emitPickupBurst(state, p.x, burstY, 'shield', rng);
         } else if (p.kind === 'magnet') {
           state.magnetsCollected += 1;
-          state.magnetTimer = config.magnetDuration;
+          state.magnetTimer = config.magnetDuration + upgradeBonuses.magnetDurationBonus;
           state.bonusScore += 25;
           state.pendingSounds.push({ type: 'magnet' });
           spawnPop(state, p.x, config.groundY - p.yOffset - 30, 'MAGNET!', '#68D391');
           emitPickupBurst(state, p.x, burstY, 'magnet', rng);
         } else if (p.kind === 'rocket') {
           state.rocketsCollected += 1;
-          state.rocketTimer = config.rocketDuration;
+          state.rocketTimer = config.rocketDuration + upgradeBonuses.rocketDurationBonus;
           state.bonusScore += 40;
           state.dino.targetCloseness = Math.max(0.05, state.dino.targetCloseness - 0.35);
           state.dino.stumbleTimer = 0.72;
@@ -1806,6 +2180,7 @@ export function stepGame(
           if (state.fossilCount >= 3) {
             // TURN THE TABLES! Ride the T-Rex for 5 seconds and smash everything!
             state.fossilCount = 0;
+            state.ridesTriggered += 1;
             state.rideTimer = config.rideDuration;
             state.rageMeter = 0;
             state.shockwaves.length = 0;
@@ -1851,16 +2226,26 @@ export function shouldTriggerVehicle(input: InputState): boolean {
 }
 
 function handleCollision(state: GameState, config: GameConfig, rng: RngFn): void {
-  // Goofy rideables absorb 1 collision with a dramatic cartoon wipeout instead of losing a heart!
+  // Goofy rideables absorb hits (Canyon Cart absorbs 2!) with a dramatic cartoon wipeout instead of losing a heart!
   if (state.vehicleTimer > 0) {
-    state.vehicleTimer = 0;
-    state.player.invulnTimer = Math.max(state.player.invulnTimer, 1.15);
+    state.vehicleWipeoutsLeft = Math.max(0, state.vehicleWipeoutsLeft - 1);
+    const keepRiding = state.vehicleWipeoutsLeft > 0;
+    if (!keepRiding) {
+      state.vehicleTimer = 0;
+    }
+    state.player.invulnTimer = Math.max(state.player.invulnTimer, keepRiding ? 0.85 : 1.15);
     state.player.squashX = 1.24;
     state.player.squashY = 0.78;
     state.hitstopTimer = 0.04;
-    state.shakeTrauma = state.reducedMotion || state.reducedShake ? 0.1 : 0.42;
+    state.shakeTrauma = state.reducedMotion || state.reducedShake ? 0.1 : keepRiding ? 0.3 : 0.42;
     state.pendingSounds.push({ type: 'vehicleWipeout' });
-    spawnPop(state, state.player.x, config.groundY - state.player.yOffset - 118, 'WIPEOUT!', '#56E0F5');
+    spawnPop(
+      state,
+      state.player.x,
+      config.groundY - state.player.yOffset - 118,
+      keepRiding ? 'BUMPER!' : 'WIPEOUT!',
+      keepRiding ? '#FFD166' : '#56E0F5'
+    );
     for (let i = 0; i < 12; i++) {
       const ang = (i / 12) * Math.PI * 2;
       spawnParticle(

@@ -75,6 +75,22 @@ service cloud.firestore {
         (!('totalSlowMos' in m) || (m.totalSlowMos is int && m.totalSlowMos >= 0 && m.totalSlowMos <= 1000000));
     }
 
+    function isValidUpgradesMap(m) {
+      return m is map &&
+        m.keys().hasOnly(['magnet', 'shield', 'rocket', 'ride']) &&
+        (!('magnet' in m) || (m.magnet is int && m.magnet >= 0 && m.magnet <= 5)) &&
+        (!('shield' in m) || (m.shield is int && m.shield >= 0 && m.shield <= 5)) &&
+        (!('rocket' in m) || (m.rocket is int && m.rocket >= 0 && m.rocket <= 5)) &&
+        (!('ride' in m) || (m.ride is int && m.ride >= 0 && m.ride <= 5));
+    }
+
+    function isValidLoginStreakMap(m) {
+      return m is map &&
+        m.keys().hasOnly(['count', 'lastClaimDate']) &&
+        (!('count' in m) || (m.count is int && m.count >= 0 && m.count <= 3650)) &&
+        (!('lastClaimDate' in m) || (m.lastClaimDate is string && (m.lastClaimDate.size() == 0 || isValidDateKey(m.lastClaimDate))));
+    }
+
     function isValidPlayerProfile(data, userId) {
       return data.keys().hasAll([
           'ownerId',
@@ -109,12 +125,17 @@ service cloud.firestore {
           'selectedVehicle',
           'unlockedVehicleSkins',
           'selectedVehicleSkin',
+          'unlockedTrails',
+          'selectedTrail',
+          'bestTimeAttackScore',
           'muted',
           'lifetimeStats',
           'claimedAchievements',
           'dailyDate',
           'dailyStats',
           'claimedDailyQuests',
+          'upgrades',
+          'loginStreak',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -133,12 +154,17 @@ service cloud.firestore {
         (!('selectedVehicle' in data) || isValidSlug(data.selectedVehicle)) &&
         (!('unlockedVehicleSkins' in data) || isBoundedStringList(data.unlockedVehicleSkins, 25)) &&
         (!('selectedVehicleSkin' in data) || isValidSlug(data.selectedVehicleSkin)) &&
+        (!('unlockedTrails' in data) || isBoundedStringList(data.unlockedTrails, 25)) &&
+        (!('selectedTrail' in data) || isValidSlug(data.selectedTrail)) &&
+        (!('bestTimeAttackScore' in data) || (data.bestTimeAttackScore is int && data.bestTimeAttackScore >= 0 && data.bestTimeAttackScore <= 10000000)) &&
         data.muted is bool &&
         isValidStatsMap(data.lifetimeStats) &&
         isBoundedStringList(data.claimedAchievements, 30) &&
         isValidDateKey(data.dailyDate) &&
         isValidStatsMap(data.dailyStats) &&
         isBoundedStringList(data.claimedDailyQuests, 10) &&
+        (!('upgrades' in data) || isValidUpgradesMap(data.upgrades)) &&
+        (!('loginStreak' in data) || isValidLoginStreakMap(data.loginStreak)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -175,12 +201,17 @@ service cloud.firestore {
           'selectedVehicle',
           'unlockedVehicleSkins',
           'selectedVehicleSkin',
+          'unlockedTrails',
+          'selectedTrail',
+          'bestTimeAttackScore',
           'muted',
           'lifetimeStats',
           'claimedAchievements',
           'dailyDate',
           'dailyStats',
           'claimedDailyQuests',
+          'upgrades',
+          'loginStreak',
           'updatedAt'
         ]);
 

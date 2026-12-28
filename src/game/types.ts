@@ -1,5 +1,7 @@
 import type { BiomeHazard } from './hazards';
-import type { GhostRun, GhostSample, RouteSegment, Shockwave } from './mechanics';
+import type { RouteSegment, Shockwave } from './mechanics';
+import type { GameMode } from './modes';
+import type { TerrainId } from './terrains';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -15,6 +17,7 @@ export interface PlayerState {
   vy: number;
   isGrounded: boolean;
   isDucking: boolean;
+  isSlamming: boolean;
   jumpBufferTimer: number;
   coyoteTimer: number;
   invulnTimer: number;
@@ -134,6 +137,8 @@ export interface SoundEvent {
     | 'iceSlide'
     | 'rideVehicle'
     | 'vehicleWipeout'
+    | 'slam'
+    | 'spring'
     | 'gameover';
   pitchScale?: number;
 }
@@ -188,10 +193,10 @@ export const GAME_CONFIG: GameConfig = {
   playerDuckH: 44,
   gravity: 2350,
   jumpVelocity: 880,
-  fastFallVelocity: -1250,
-  baseSpeed: 360,
+  fastFallVelocity: -1320,
+  baseSpeed: 325,
   maxSpeed: 740,
-  speedRampPerSec: 6.2,
+  speedRampPerSec: 5.1,
   maxLives: 3,
   invulnDuration: 1.45,
   shieldDuration: 6.0,
@@ -230,6 +235,8 @@ export interface GameState {
   shieldSmashes: number;
   jumpsCount: number;
   ducksCount: number;
+  slamsCount: number;
+  slamCrushes: number;
   magnetAmberCount: number;
   scoreMultiplier: number;
   multiplierTimer: number;
@@ -243,9 +250,12 @@ export interface GameState {
   nearMissBoostTimer: number;
   fossilCount: number;
   totalFossilsCollected: number;
+  ridesTriggered: number;
   rideTimer: number;
   vehicleTimer: number;
   vehicleCooldown: number;
+  vehicleWipeoutsLeft: number;
+  vehicleId: string;
   inTunnel: boolean;
   onIce: boolean;
   iceSlideTimer: number;
@@ -274,9 +284,6 @@ export interface GameState {
   shockwaves: Shockwave[];
   routes: RouteSegment[];
   hazards: BiomeHazard[];
-  currentGhost: GhostSample[];
-  bestGhost: GhostRun | null;
-  ghostUpdated: boolean;
   scenery: SceneryProp[];
   particles: Particle[];
   particleCursor: number;
@@ -285,6 +292,10 @@ export interface GameState {
   pendingSounds: SoundEvent[];
   reducedMotion: boolean;
   reducedShake: boolean;
+  mode: GameMode;
+  forcedTerrain: TerrainId | null;
+  timeRemaining: number;
+  timeUp: boolean;
 }
 
 export interface HudSnapshot {
@@ -320,11 +331,31 @@ export interface HudSnapshot {
   vehicleMax: number;
   vehicleCooldown: number;
   vehicleCooldownMax: number;
+  vehicleWipeoutsLeft: number;
   nearMissCount: number;
+  shieldSmashes: number;
+  ridesTriggered: number;
+  playTimeSec: number;
+  highestScoreBiome: string;
   terrainId: string;
   terrainName: string;
   isChristmas: boolean;
   isDaily: boolean;
   dailyBest: number;
   isNewDailyBest: boolean;
+  mode: GameMode;
+  timeRemaining: number;
+  timeUp: boolean;
+  slamCrushes: number;
+  bestTimeAttackScore: number;
+  isNewTimeAttackBest: boolean;
+}
+
+export interface MilestoneBanner {
+  id: number;
+  kind: 'biome' | 'unlock' | 'record' | 'christmas' | 'streak';
+  title: string;
+  subtitle?: string;
+  accent?: string;
+  swatches?: string[];
 }
